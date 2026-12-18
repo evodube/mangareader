@@ -60,17 +60,14 @@ namespace Settings
 			return std::isfinite(v) ? std::clamp(v, a_min, a_max) : a_def;
 		}
 
-		// [Reader] and [Library] each have their own; an INI from 0.3.0 (one shared [Window]) gives both its values
+		// [Reader] and [Library] each have their own; a_w comes in holding that window's defaults
 		void ReadWindow(const char* a_sec, Window& a_w)
 		{
-			const auto one = [&](const char* a_key, int a_def, int a_min, int a_max) {
-				return ReadInt(a_sec, a_key, ReadInt("Window", a_key, a_def, a_min, a_max), a_min, a_max);
-			};
-			a_w.sizePct = one("iWindowSize", 80, 40, 100);
-			a_w.textPct = one("iTextSize", 80, 50, 150);
-			a_w.posX = one("iPositionX", 50, 0, 100);
-			a_w.posY = one("iPositionY", 50, 0, 100);
-			a_w.dimPct = one("iBackgroundDim", 60, 0, 100);
+			a_w.sizePct = ReadInt(a_sec, "iWindowSize", a_w.sizePct, 40, 100);
+			a_w.textPct = ReadInt(a_sec, "iTextSize", a_w.textPct, 50, 150);
+			a_w.posX = ReadInt(a_sec, "iPositionX", a_w.posX, 0, 100);
+			a_w.posY = ReadInt(a_sec, "iPositionY", a_w.posY, 0, 100);
+			a_w.dimPct = ReadInt(a_sec, "iBackgroundDim", a_w.dimPct, 0, 100);
 		}
 
 		void Save(const Data& a_d)

@@ -37,8 +37,8 @@ namespace Settings
 
 	struct Data
 	{
-		Window reader;
-		Window library;
+		Window reader{ 100, 50, 50, 50, 50 };  // the reader: the whole height, small text, half dim
+		Window library;                        // the library: 80% of the height, text as designed
 		int    accent = 0;  // 0 green, 1 amber, 2 cyan, 3 pink
 
 		bool twoPages = true;
