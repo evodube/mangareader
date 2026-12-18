@@ -26,6 +26,7 @@ Reading
     Close            Esc (back to the library if you came from it), Tab, or right-click
     Progress bar     drag along it to jump
     Move the window  drag its title bar
+    Library          wheel, or drag the up/down slider on the right (click its track to jump)
     Window size      the gear button in the reader (size, text size, background dim; the library uses the same window)
 
     Controller       D-pad / bumpers turn pages, triggers zoom, sticks move, Y one/two pages, X direction, B back

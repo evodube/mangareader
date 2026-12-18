@@ -975,6 +975,8 @@ namespace Reader
 		bool             g_showAll = false;
 		int              g_seriesCount = 0, g_carriedCount = 0;
 		float            g_libScroll = 0.0f, g_libScrollTarget = 0.0f;
+		bool             g_libBarHeld = false;  // dragging the shelf's up/down slider
+		float            g_libBarGrab = 0.0f;   // where on its handle it was grabbed
 		int              g_libSel = -1;  // keyboard / controller selection
 		bool             g_libSelVisible = false;
 
@@ -2496,10 +2498,36 @@ namespace Reader
 			MoveWindow(wcfg, topA, topB);
 
 			// scrolling (wheel, smooth)
+			const float maxScroll = (std::max)(0.0f, contentH - viewH + U(30.0f));
 			if (g_m.wheel != 0.0f && Inside(g_m.pos, pa, pb)) {
 				g_libScrollTarget -= g_m.wheel * U(120.0f);
 			}
-			g_libScrollTarget = std::clamp(g_libScrollTarget, 0.0f, (std::max)(0.0f, contentH - viewH + U(30.0f)));
+
+			// the up/down slider down the shelf's right side: drag its handle, or click the track to jump there
+			const bool   hasBar = maxScroll > 0.5f;
+			const float  barX = pb.x - U(17.0f);
+			const float  trackTop = pa.y + U(24.0f), trackBot = pb.y - U(24.0f);
+			const float  trackLen = trackBot - trackTop;
+			const float  handleLen = hasBar ? std::clamp(trackLen * viewH / (contentH + U(30.0f)), U(48.0f), trackLen) : trackLen;
+			const auto   handleTopFor = [&](float a_scroll) { return trackTop + (trackLen - handleLen) * (maxScroll > 0.0f ? a_scroll / maxScroll : 0.0f); };
+			const ImVec2 barHitA(barX - U(14.0f), trackTop - U(6.0f)), barHitB(barX + U(14.0f), trackBot + U(6.0f));
+			if (hasBar && g_m.pressed && !g_uiHit && !g_modalHit && Inside(g_m.pos, barHitA, barHitB)) {
+				const float ht = handleTopFor(g_libScroll);
+				// on the handle: hold it where it was grabbed; on the track: the handle's middle jumps to the mouse
+				g_libBarGrab = (g_m.pos.y >= ht && g_m.pos.y <= ht + handleLen) ? g_m.pos.y - ht : handleLen * 0.5f;
+				g_libBarHeld = true;
+				g_uiHit = true;
+			}
+			if (g_libBarHeld) {
+				if (!g_m.down || !hasBar) {
+					g_libBarHeld = false;
+				} else {
+					const float t = trackLen > handleLen ? std::clamp((g_m.pos.y - g_libBarGrab - trackTop) / (trackLen - handleLen), 0.0f, 1.0f) : 0.0f;
+					g_libScrollTarget = t * maxScroll;
+					g_libScroll = g_libScrollTarget;  // follows the mouse exactly
+				}
+			}
+			g_libScrollTarget = std::clamp(g_libScrollTarget, 0.0f, maxScroll);
 			g_libScroll += (g_libScrollTarget - g_libScroll) * (1.0f - std::exp(-a_dt * 16.0f));
 
 			dl->PushClipRect(ImVec2(pa.x + U(2.0f), pa.y + U(2.0f)), ImVec2(pb.x - U(2.0f), pb.y - U(2.0f)), true);
@@ -2542,7 +2570,7 @@ namespace Reader
 					continue;
 				}
 				const bool faded = tile.hasBook && !tile.carried;
-				const bool hover = !g_modalHit && !g_moving && Inside(g_m.pos, a, a + ImVec2(tileW, tileH)) && Inside(g_m.pos, pa, pb);
+				const bool hover = !g_modalHit && !g_moving && !g_libBarHeld && Inside(g_m.pos, a, a + ImVec2(tileW, tileH)) && Inside(g_m.pos, pa, pb);
 				const bool selected = g_libSelVisible && t == g_libSel;
 				if (hover) {
 					hovered = t;
@@ -2596,6 +2624,26 @@ namespace Reader
 			// the shelf fades out at the bottom
 			dl->AddRectFilledMultiColor(ImVec2(pa.x + U(2.0f), pb.y - U(40.0f)), ImVec2(pb.x - U(2.0f), pb.y - U(2.0f)), IM_COL32(10, 15, 10, 0), IM_COL32(10, 15, 10, 0),
 				IM_COL32(10, 15, 10, 240), IM_COL32(10, 15, 10, 240));
+
+			// the up/down slider, over the fade
+			if (hasBar) {
+				const bool  over = g_libBarHeld || (!g_modalHit && !g_moving && Inside(g_m.pos, barHitA, barHitB));
+				const float ht = handleTopFor(g_libScroll);
+				dl->AddRectFilled(ImVec2(barX - U(3.0f), trackTop), ImVec2(barX + U(3.0f), trackBot), Accent(0.13f), U(3.0f));
+				dl->AddRect(ImVec2(barX - U(3.0f), trackTop), ImVec2(barX + U(3.0f), trackBot), Accent(0.18f), U(3.0f), 0, U(1.0f));
+				const float  hw = over ? U(5.5f) : U(4.5f);
+				const ImVec2 ha(barX - hw, ht), hb(barX + hw, ht + handleLen);
+				for (int i = 3; i >= 1; --i) {
+					const float o = U(2.0f) * i;
+					dl->AddRectFilled(ha - ImVec2(o, o), hb + ImVec2(o, o), Accent(over ? 0.08f : 0.05f), hw + o);
+				}
+				dl->AddRectFilled(ha, hb, Accent(over ? 1.0f : 0.85f), hw);
+				// grip lines in its middle
+				const float my = ht + handleLen * 0.5f;
+				for (int i = -1; i <= 1; ++i) {
+					dl->AddLine(ImVec2(barX - hw + U(2.5f), my + U(4.0f) * i), ImVec2(barX + hw - U(2.5f), my + U(4.0f) * i), IM_COL32(11, 26, 6, 200), U(1.2f));
+				}
+			}
 
 			// ---- clicks
 			if (hovered >= 0 && g_m.pressed && !g_uiHit) {
@@ -3077,6 +3125,7 @@ namespace Reader
 			}
 			g_popupOpen = false;
 			g_moving = false;
+			g_libBarHeld = false;
 			// leave results waiting for nothing behind
 			Loader::Result drop;
 			while (Loader::Take(drop)) {
