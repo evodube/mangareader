@@ -1,0 +1,16 @@
+Translating Manga Reader
+========================
+
+1. Copy en.json and name the copy after your game's language, as sLanguage in Fallout4.ini has it:
+   fr.json  de.json  it.json  es.json  esmx.json  pl.json  ru.json  ptbr.json  ja.json  cn.json
+2. Translate the text on the right of each line, never the key on the left:
+     "library.refresh": "Refresh",      ->      "library.refresh": "Actualiser",
+3. Save it as UTF-8 and put it next to en.json:
+     Data\F4SE\Plugins\MangaReader\Lang\fr.json
+
+- {words in braces} are filled in by the mod. Keep them as they are; they can go anywhere in the sentence.
+- \n starts a new line.
+- A line you leave out, or leave empty, stays in English.
+- The mod picks the file for the game's language by itself. To force one: sLanguage=fr in MangaReader.ini.
+- Documents\My Games\Fallout4\F4SE\MangaReader.log says which file it read, and the line of any typo.
+- The letters come from the Inter font in Data\F4SE\Plugins\MangaReader\Fonts: Latin, Greek and Cyrillic.

@@ -1,0 +1,17 @@
+Put your manga here: one folder per series, one CBZ file (or one folder of pictures) per volume.
+
+    Data\MangaReader\Frieren Beyond Journey's End\Vol 01.cbz
+    Data\MangaReader\Frieren Beyond Journey's End\Vol 02.cbz
+    Data\MangaReader\Overlord\Overlord v01.cbz
+    Data\MangaReader\Dragon Ball\Volume 3\001.jpg, 002.jpg ...
+
+The series folder's name has to match the book's name in the game (Manga Collector's "Frieren Beyond Journey's End
+Vol. 01" goes in "Frieren Beyond Journey's End"). Spaces, capitals and punctuation don't matter:
+"FrierenBeyondJourneysEnd" works too.
+
+The volume number comes from the file name: "Vol 01", "v1", "Volume 1" or just "01" all work.
+
+CBZ is a zip file of pictures (JPG, PNG, WEBP, GIF, BMP or TIFF). CBR (RAR) isn't supported: unpack it and zip it
+again as .cbz, or put the pictures in a folder.
+
+With Mod Organizer 2 you can also make an empty mod and put a MangaReader folder in it instead.

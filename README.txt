@@ -1,0 +1,34 @@
+Manga Reader for Fallout 4
+==========================
+
+Read your own manga in the game. Read a manga in the Pip-Boy (Manga Collector's volumes, or any book named
+"<Series> Vol. <number>") and its pages open in a full-screen reader, if you have its CBZ file.
+Or press Home for your manga library.
+
+Works on Old-gen (1.10.163), Next-gen and Anniversary Edition. Needs F4SE and Address Library for F4SE Plugins.
+
+Your files
+----------
+    Data\MangaReader\<Series>\Vol 01.cbz
+See "Put your manga here.txt" in Data\MangaReader.
+
+Reading
+-------
+    Turn pages       Left / Right arrows, A / D, or click the left or right side of the screen
+                     Space / Page Down: next page, Backspace / Page Up: previous page
+    Zoom             mouse wheel (where the cursor points), + and -, double-click the middle; Z to zoom out
+    Move around      drag with the mouse, Up / Down arrows, W / S
+    One or two pages T
+    Direction        R (right to left, the Japanese way, is the default)
+    Shift pairs      G (when every double page is split in the wrong place)
+    Close            Esc (back to the library if you came from it), Tab, or right-click
+    Progress bar     drag along it to jump
+
+    Controller       D-pad / bumpers turn pages, triggers zoom, sticks move, Y one/two pages, X direction, B back
+
+Each volume reopens where you left it (Data\F4SE\Plugins\MangaReader\Progress.txt).
+
+Settings: Data\F4SE\Plugins\MangaReader.ini
+Log:      Documents\My Games\Fallout4\F4SE\MangaReader.log
+
+Source code: https://github.com/evodube/MangaReader (GPL-3.0, see LICENSE.txt)
