@@ -879,6 +879,7 @@ namespace Reader
 			if (!dh) {
 				return;
 			}
+			std::set<std::string> others;  // series from other mods' books (logged once each)
 			for (auto* book : dh->GetFormArray<RE::TESObjectBOOK>()) {
 				if (!book) {
 					continue;
@@ -886,6 +887,14 @@ namespace Reader
 				const std::string name(RE::TESFullName::GetFullName(*book));
 				const auto        parsed = mr::names::ParseBookName(name);
 				if (!parsed) {
+					continue;
+				}
+				// Manga Collector's books only: other mods have books named "<something> Vol. <n>" too
+				auto* file = book->GetFile(0);
+				if (!file || !IEquals(file->GetFilename(), "MangaCollector.esp")) {
+					if (others.insert(parsed->series).second) {
+						spdlog::info("Collection: left out \"{}\" ({}): not a Manga Collector book", name, file ? std::string(file->GetFilename()) : std::string("?"));
+					}
 					continue;
 				}
 				auto& s = byKey[mr::names::Key(parsed->series)];
@@ -932,7 +941,7 @@ namespace Reader
 			for (const auto& s : g_collection) {
 				vols += s.volumes.size();
 			}
-			spdlog::info("Collection: {} manga books in {} series in the game, covers for {} series", vols, g_collection.size(), withCovers);
+			spdlog::info("Collection: {} Manga Collector books in {} series, covers for {} series", vols, g_collection.size(), withCovers);
 		}
 
 		fs::path CoverTexture(const CollectionSeries& a_s, const CollectionVolume& a_v)
