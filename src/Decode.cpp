@@ -105,7 +105,7 @@ namespace Decode
 		return true;
 	}
 
-	bool Pixels(const std::uint8_t* a_data, std::size_t a_size, int a_maxW, int a_maxH, Image& a_out, std::string& a_error)
+	bool Pixels(const std::uint8_t* a_data, std::size_t a_size, int a_maxW, int a_maxH, Image& a_out, std::string& a_error, const float* a_crop)
 	{
 		Ptr<IWICStream>            stream;
 		Ptr<IWICBitmapDecoder>     dec;
@@ -120,6 +120,22 @@ namespace Decode
 		if (FAILED(frame->GetSize(&w, &h)) || w == 0 || h == 0) {
 			a_error = "the picture has no size";
 			return false;
+		}
+		IWICBitmapSource*     source = frame.p;
+		Ptr<IWICBitmapClipper> clipper;
+		if (a_crop) {
+			WICRect r{};
+			r.X = std::clamp(static_cast<INT>(std::lround(a_crop[0] * w)), 0, static_cast<INT>(w) - 1);
+			r.Y = std::clamp(static_cast<INT>(std::lround(a_crop[1] * h)), 0, static_cast<INT>(h) - 1);
+			r.Width = std::clamp(static_cast<INT>(std::lround(a_crop[2] * w)) - r.X, 1, static_cast<INT>(w) - r.X);
+			r.Height = std::clamp(static_cast<INT>(std::lround(a_crop[3] * h)) - r.Y, 1, static_cast<INT>(h) - r.Y);
+			if (FAILED(hr = t_factory->CreateBitmapClipper(&clipper)) || FAILED(hr = clipper->Initialize(source, &r))) {
+				a_error = std::format("can't cut out part of the picture (0x{:08X})", static_cast<std::uint32_t>(hr));
+				return false;
+			}
+			source = clipper.p;
+			w = static_cast<UINT>(r.Width);
+			h = static_cast<UINT>(r.Height);
 		}
 		a_out.fullW = static_cast<int>(w);
 		a_out.fullH = static_cast<int>(h);
@@ -136,8 +152,7 @@ namespace Decode
 		const UINT tw = (std::max)(1u, static_cast<UINT>(std::lround(w * scale)));
 		const UINT th = (std::max)(1u, static_cast<UINT>(std::lround(h * scale)));
 
-		IWICBitmapSource*        source = frame.p;
-		Ptr<IWICBitmapScaler>    scaler;
+		Ptr<IWICBitmapScaler> scaler;
 		if (tw != w || th != h) {
 			// Fant: an area average when shrinking - screentone and fine lines don't turn into moire the way a plain
 			// texture filter would

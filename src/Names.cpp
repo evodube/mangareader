@@ -141,7 +141,20 @@ namespace mr::names
 			if (series.empty() || it->value <= 0) {
 				return std::nullopt;
 			}
-			return BookName{ std::string(series), it->value };
+			BookName b{ std::string(series), it->value, 0, std::string(name.substr(it->start, it->end - it->start)) };
+			// "Vol. 1-2": two volumes in one book
+			std::size_t k = it->end;
+			while (k < lower.size() && lower[k] == ' ') {
+				++k;
+			}
+			for (const auto& n : nums) {
+				if (n.start > it->end && n.start <= k + 3 && k < lower.size() && lower[k] == '-' && n.value > it->value) {
+					b.volumeTo = n.value;
+					b.label = std::string(name.substr(it->start, n.end - it->start));
+					break;
+				}
+			}
+			return b;
 		}
 		return std::nullopt;
 	}

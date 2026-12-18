@@ -44,5 +44,7 @@ namespace Decode
 	bool Size(const std::uint8_t* a_data, std::size_t a_size, int& a_w, int& a_h);
 
 	// The picture, made smaller to fit a_maxW x a_maxH (never larger than it is; 0 = no limit) with a good filter.
-	bool Pixels(const std::uint8_t* a_data, std::size_t a_size, int a_maxW, int a_maxH, Image& a_out, std::string& a_error);
+	// a_crop (optional): just this part of it, as { left, top, right, bottom } from 0 to 1. JPEG, PNG... and DDS
+	// (BC1-BC3, Windows' own DDS decoder) all work.
+	bool Pixels(const std::uint8_t* a_data, std::size_t a_size, int a_maxW, int a_maxH, Image& a_out, std::string& a_error, const float* a_crop = nullptr);
 }

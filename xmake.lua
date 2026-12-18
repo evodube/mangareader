@@ -4,7 +4,7 @@
 includes("lib/commonlibf4")
 
 set_project("MangaReader")
-set_version("0.1.1")
+set_version("0.2.0")
 set_license("GPL-3.0")
 set_languages("c++23")
 set_warnings("allextra")
@@ -64,8 +64,8 @@ target("MangaReader", function()
     add_deps("MangaReaderWin")
     add_packages("imgui", "miniz")
 
-    add_files("src/main.cpp", "src/Reader.cpp", "src/Lang.cpp", "src/LangFile.cpp")
-    add_headerfiles("src/Reader.h", "src/Lang.h", "src/LangFile.h", "src/PCH.h", "src/Strings.inc")
+    add_files("src/main.cpp", "src/Reader.cpp", "src/Settings.cpp", "src/Lang.cpp", "src/LangFile.cpp")
+    add_headerfiles("src/Reader.h", "src/Settings.h", "src/HudDraw.h", "src/F4SEMenuFramework.h", "src/Lang.h", "src/LangFile.h", "src/PCH.h", "src/Strings.inc")
     add_includedirs("src")
 
     add_defines("NOMINMAX", "_CRT_SECURE_NO_WARNINGS", "_WIN32_WINNT=0x0A00", "WINVER=0x0A00")

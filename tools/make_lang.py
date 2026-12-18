@@ -25,7 +25,7 @@ def main():
     used = set()
     for name in os.listdir(os.path.join(ROOT, "src")):
         if name.endswith(".cpp"):
-            used |= set(re.findall(r'"((?:library|reader|hud)\.[a-z.]+)"', open(os.path.join(ROOT, "src", name), encoding="utf-8").read()))
+            used |= set(re.findall(r'"((?:library|reader|hud|menu)\.[a-z.]+)"', open(os.path.join(ROOT, "src", name), encoding="utf-8").read()))
     if used != set(en):
         sys.exit(f"used but not in Strings.inc: {sorted(used - set(en))}; in Strings.inc but not used: {sorted(set(en) - used)}")
     if len(sys.argv) > 2 and sys.argv[1] == "--report":

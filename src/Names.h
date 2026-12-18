@@ -32,6 +32,8 @@ namespace mr::names
 	{
 		std::string series;  // "Frieren Beyond Journey's End"
 		int         volume = 0;
+		int         volumeTo = 0;  // a book with two volumes in it: "Vol. 1-2" is 1 to 2 (0: just one)
+		std::string label;         // the volume as the book writes it: "01", "1-2"
 	};
 
 	// A book's name in the game: "Frieren Beyond Journey's End Vol. 01". Also "Volume 1", "Vol 1", "v01", and with an

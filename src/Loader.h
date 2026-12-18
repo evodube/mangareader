@@ -49,10 +49,12 @@ namespace Loader
 		int                   page = 0;
 		int                   maxW = 0, maxH = 0;
 		int                   level = 0;  // Page: 0 = fit to the screen, 1 = full size (for zooming in)
+		bool                  picture = false;  // Thumb: path is a picture file (a game texture), not a volume
+		float                 crop[4]{ 0, 0, 1, 1 };  // Thumb with picture: the part to show
 
 		[[nodiscard]] bool Same(const Request& a_o) const
 		{
-			return kind == a_o.kind && page == a_o.page && level == a_o.level && maxW == a_o.maxW && maxH == a_o.maxH && volume == a_o.volume;
+			return kind == a_o.kind && page == a_o.page && level == a_o.level && maxW == a_o.maxW && maxH == a_o.maxH && picture == a_o.picture && volume == a_o.volume;
 		}
 	};
 

@@ -34,17 +34,20 @@
 #include "Loader.h"
 #include "Names.h"
 #include "Spreads.h"
+#include "Settings.h"
 
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include <imgui.h>
+#include "HudDraw.h"
+
 #include <imgui_impl_dx11.h>
 
 #include <Xinput.h>
 
 #include <cfloat>
 #include <set>
-
 namespace fs = std::filesystem;
+
 
 namespace Reader
 {
@@ -53,26 +56,9 @@ namespace Reader
 		using mr::F;
 		using mr::T;
 
-		// ================================================================ settings (Data\F4SE\Plugins\MangaReader.ini)
-		struct Config
-		{
-			int         libraryVk = VK_HOME;     // [General] iLibraryKey
-			bool        openFromPipBoy = true;   // [General] bOpenFromPipBoy
-			bool        onlyCarried = true;      // [General] bOnlyCarried: the library lists the manga you carry
-			bool        allowInCombat = false;   // [General] bAllowInCombat
-			bool        controller = true;       // [General] bController
-			float       mouseSpeed = 1.0f;       // [General] fMouseSpeed
-			std::string language;                // [General] sLanguage (empty: the game's)
-			bool        twoPages = true;         // [Reader] bTwoPages
-			bool        rightToLeft = true;      // [Reader] bRightToLeft
-			int         backdropPct = 92;        // [Reader] iBackdropOpacity
-			bool        showHints = true;        // [Reader] bShowHints
-			bool        resetZoomOnTurn = true;  // [Reader] bResetZoomOnTurn
-			float       uiScale = 1.0f;          // [Reader] fUIScale
-		};
-		Config        cfg;
-		DebugSwitches dbg;
-		std::string   g_iniPath;
+		Settings::Data& Cfg() { return Settings::Get(); }
+		DebugSwitches   g_dbg;                     // [Debug]: read once at plugin load
+		std::atomic<bool> g_openFromPipBoy{ true };  // for the game's thread
 
 		std::string ToUtf8(const std::wstring& a_s)
 		{
@@ -96,34 +82,14 @@ namespace Reader
 			return out;
 		}
 
-		float ReadFloat(const char* a_sec, const char* a_key, float a_def, float a_min, float a_max)
+		std::string Upper(std::string a_s)
 		{
-			char buf[64]{};
-			::GetPrivateProfileStringA(a_sec, a_key, std::format("{}", a_def).c_str(), buf, sizeof buf, g_iniPath.c_str());
-			const float v = static_cast<float>(std::atof(buf));
-			return std::isfinite(v) ? std::clamp(v, a_min, a_max) : a_def;
-		}
-		int ReadInt(const char* a_sec, const char* a_key, int a_def, int a_min, int a_max)
-		{
-			return std::clamp(static_cast<int>(::GetPrivateProfileIntA(a_sec, a_key, a_def, g_iniPath.c_str())), a_min, a_max);
-		}
-		bool ReadBool(const char* a_sec, const char* a_key, bool a_def)
-		{
-			return ::GetPrivateProfileIntA(a_sec, a_key, a_def ? 1 : 0, g_iniPath.c_str()) != 0;
-		}
-		void WriteIni(const char* a_sec, const char* a_key, const std::string& a_v)
-		{
-			::WritePrivateProfileStringA(a_sec, a_key, a_v.c_str(), g_iniPath.c_str());
-		}
-
-		// the reader's own toggles are remembered for next time
-		void SaveReaderToggles()
-		{
-			const bool two = cfg.twoPages, rtl = cfg.rightToLeft;
-			std::thread([two, rtl]() {
-				WriteIni("Reader", "bTwoPages", two ? "1" : "0");
-				WriteIni("Reader", "bRightToLeft", rtl ? "1" : "0");
-			}).detach();
+			for (auto& c : a_s) {
+				if (c >= 'a' && c <= 'z') {
+					c = static_cast<char>(c - 'a' + 'A');
+				}
+			}
+			return a_s;
 		}
 
 		// ================================================================ keys
@@ -374,7 +340,7 @@ namespace Reader
 		void HandleInput(const Input::Event& a_e)
 		{
 			const Screen screen = g_screen;
-			if (dbg.logInput && a_e.kind != Input::Kind::MouseMove) {
+			if (g_dbg.logInput && a_e.kind != Input::Kind::MouseMove) {
 				spdlog::info("input: kind {} code {:X} down {} y {}", static_cast<int>(a_e.kind), a_e.code, a_e.down, a_e.y);
 			}
 			if (a_e.kind == Input::Kind::MouseMove) {
@@ -557,6 +523,7 @@ namespace Reader
 			int         volume = 0;
 			std::string book;
 			bool        fromCollector = false;
+			std::string label;  // the volume as the book writes it
 		};
 		std::mutex                 g_reqMtx;
 		std::optional<OpenRequest> g_openRequest;
@@ -568,7 +535,7 @@ namespace Reader
 
 		void OnEquipRaw(const RE::TESEquipEvent& a_e)
 		{
-			if (!a_e.equipped || !cfg.openFromPipBoy) {
+			if (!a_e.equipped || !g_openFromPipBoy) {
 				return;
 			}
 			auto* pc = RE::PlayerCharacter::GetSingleton();
@@ -590,7 +557,7 @@ namespace Reader
 			}
 			spdlog::info("Book opened: \"{}\" ({} vol. {}{})", name, parsed->series, parsed->volume, fromCollector ? ", Manga Collector" : "");
 			std::lock_guard lk(g_reqMtx);
-			g_openRequest = OpenRequest{ parsed->series, parsed->volume, name, fromCollector };
+			g_openRequest = OpenRequest{ parsed->series, parsed->volume, name, fromCollector, parsed->label };
 		}
 
 		std::atomic<bool> g_equipBroken{ false };
@@ -693,33 +660,23 @@ namespace Reader
 		ID3D11Device*        g_dev = nullptr;
 		ID3D11DeviceContext* g_ctx = nullptr;
 		IDXGISwapChain*      g_sc = nullptr;
-		bool                 g_imguiReady = false, g_imguiFailed = false, g_pendingFonts = false;
+		bool                 g_imguiReady = false, g_imguiFailed = false;
 		float                g_displayW = 1920.0f, g_displayH = 1080.0f;
-		float                g_k = 1.0f;  // UI scale: 1 at 1080p
 		float                g_time = 0.0f;
 		std::chrono::steady_clock::time_point g_lastFrame{};
 
-		ImFont* g_fBody = nullptr;
-		ImFont* g_fSmall = nullptr;
-		ImFont* g_fTitle = nullptr;
-		ImFont* g_fBig = nullptr;
+		ImFont* g_fBold = nullptr;  // Barlow Condensed SemiBold: titles, labels, numbers
+		ImFont* g_fMed = nullptr;   // Barlow Condensed Medium: second lines, notes
+		float   g_fontBuiltFor = 0.0f;  // the unit the fonts were last made for
 
-		float S(float a_px) { return a_px * g_k; }
-
-		// colours: dark, soft, one pink accent
-		constexpr ImU32 kText = IM_COL32(238, 234, 240, 255);
-		constexpr ImU32 kDim = IM_COL32(160, 154, 172, 255);
-		constexpr ImU32 kFaint = IM_COL32(110, 104, 122, 255);
-		constexpr ImU32 kAccent = IM_COL32(255, 126, 182, 255);
-		constexpr ImU32 kPanel = IM_COL32(20, 18, 26, 246);
-		constexpr ImU32 kCard = IM_COL32(36, 33, 44, 255);
-		constexpr ImU32 kCardHover = IM_COL32(52, 47, 62, 255);
-
-		ImU32 Alpha(ImU32 a_c, float a_a)
+		// The window being drawn: its rectangle, and its unit (1 design pixel; the text size setting scales it)
+		struct Win
 		{
-			const auto a = static_cast<ImU32>(std::clamp(((a_c >> IM_COL32_A_SHIFT) & 0xFF) * a_a, 0.0f, 255.0f));
-			return (a_c & ~IM_COL32_A_MASK) | (a << IM_COL32_A_SHIFT);
-		}
+			ImVec2 a, b;
+			float  u = 1.0f;
+		};
+		Win g_win;
+		float U(float a_px) { return a_px * g_win.u; }
 
 		ImVec2 TextSize(ImFont* a_f, float a_size, std::string_view a_t, float a_wrap = 0.0f)
 		{
@@ -746,6 +703,8 @@ namespace Reader
 			}
 			return s + "...";
 		}
+
+		ImU32 Accent(float a_a = 1.0f) { return static_cast<ImU32>(Settings::AccentColour(static_cast<std::uint8_t>(std::clamp(a_a, 0.0f, 1.0f) * 255.0f))); }
 
 		ID3D11ShaderResourceView* MakeSRV(const std::uint8_t* a_px, int a_w, int a_h)
 		{
@@ -797,6 +756,7 @@ namespace Reader
 			fs::path                 path;
 			std::string              series;
 			int                      number = 0;
+			std::string              label;           // "01", "1-2"
 			int                      pageCount = -1;  // -1: not opened yet
 			std::string              error;           // can't be opened
 			std::vector<std::int8_t> wide;            // per page: 1 wide, 0 not, -1 not known yet
@@ -839,7 +799,7 @@ namespace Reader
 			if (g_book.pageCount <= 0) {
 				return {};
 			}
-			return mr::BuildSpreads(g_book.wide, cfg.twoPages, g_shift);
+			return mr::BuildSpreads(g_book.wide, Cfg().twoPages, g_shift);
 		}
 
 		void RememberPage()
@@ -870,13 +830,14 @@ namespace Reader
 			g_pan = {};
 		}
 
-		void OpenVolume(const mr::Volume& a_v, bool a_fromLibrary)
+		void OpenVolume(const mr::Volume& a_v, bool a_fromLibrary, const std::string& a_label = {})
 		{
 			CloseBook();
 			g_book.id = a_v.id;
 			g_book.path = a_v.path;
 			g_book.series = a_v.series;
 			g_book.number = a_v.number;
+			g_book.label = a_label.empty() ? std::format("{:02}", a_v.number) : a_label;
 			g_page = g_progress.Get(a_v.id);
 			// read to the end before: start again from the cover
 			if (g_progress.Finished(a_v.id) && g_progress.PageCount(a_v.id) > 0 && g_page >= g_progress.PageCount(a_v.id) - 2) {
@@ -888,64 +849,208 @@ namespace Reader
 			spdlog::info("Reading {} from page {}", a_v.id, g_page + 1);
 		}
 
-		// ================================================================ the library screen's list
-		struct Entry
+		// ================================================================ the collection: every manga book in the game
+		// Built once the game's data has loaded (main thread), read by the render thread after that.
+		struct CollectionVolume
 		{
-			std::string series;     // shown
-			std::string seriesKey;
 			int         number = 0;
-			int         vol = -1;   // g_lib.volumes index, -1: no file
-			std::string bookSeries; // the series as the book names it (for "put it in ...")
+			int         ordinal = 0;  // 1, 2, 3... in reading order (the cover textures are numbered so)
+			std::string label;        // "01", "1-2"
+			std::string book;         // the book's name in the game
 		};
-		std::vector<Entry> g_entries;
-		bool               g_showAll = false;
-		int                g_entriesFrom = -1;  // g_carriedVersion they were built from
-		float              g_libScroll = 0.0f, g_libScrollTarget = 0.0f;
-		int                g_libSel = -1;  // keyboard / controller selection
-		bool               g_libSelVisible = false;
+		struct CollectionSeries
+		{
+			std::string                   name;  // as the books write it
+			std::string                   key;
+			fs::path                      coverFolder;  // Data\Textures\MangaCollection\<Series> (empty: no covers)
+			std::vector<CollectionVolume> volumes;      // by number
+		};
+		std::vector<CollectionSeries> g_collection;  // by name
+		std::atomic<bool>             g_collectionReady{ false };
+		std::atomic<bool>             g_collectionBroken{ false };
 
-		void BuildEntries()
+		// Manga Collector's covers: the front of the book, cut out of its texture (where the book's model puts it)
+		constexpr float kCoverCrop[4] = { 0.5073f, 0.0181f, 0.981f, 0.7231f };
+
+		void BuildCollectionRaw()
+		{
+			std::map<std::string, CollectionSeries> byKey;
+			auto*                                   dh = RE::TESDataHandler::GetSingleton();
+			if (!dh) {
+				return;
+			}
+			for (auto* book : dh->GetFormArray<RE::TESObjectBOOK>()) {
+				if (!book) {
+					continue;
+				}
+				const std::string name(RE::TESFullName::GetFullName(*book));
+				const auto        parsed = mr::names::ParseBookName(name);
+				if (!parsed) {
+					continue;
+				}
+				auto& s = byKey[mr::names::Key(parsed->series)];
+				if (s.name.empty()) {
+					s.name = parsed->series;
+					s.key = mr::names::Key(parsed->series);
+				}
+				if (std::ranges::none_of(s.volumes, [&](const CollectionVolume& v) { return v.number == parsed->volume; })) {
+					s.volumes.push_back({ parsed->volume, 0, parsed->label, name });
+				}
+			}
+			// the cover textures' folders, matched loosely ("SignOfAffection" is "A Sign of Affection")
+			std::vector<std::pair<std::string, fs::path>> folders;
+			std::error_code                               ec;
+			for (fs::directory_iterator it(fs::path(L"Data\\Textures\\MangaCollection"), fs::directory_options::skip_permission_denied, ec), end; it != end; it.increment(ec)) {
+				if (ec) {
+					break;
+				}
+				if (it->is_directory(ec)) {
+					folders.push_back({ mr::names::Key(ToUtf8(it->path().filename().wstring())), it->path() });
+				}
+			}
+			int withCovers = 0;
+			for (auto& [key, s] : byKey) {
+				std::ranges::sort(s.volumes, {}, &CollectionVolume::number);
+				for (std::size_t i = 0; i < s.volumes.size(); ++i) {
+					s.volumes[i].ordinal = static_cast<int>(i) + 1;
+				}
+				for (const auto& [fkey, path] : folders) {
+					const bool match = fkey == key || (fkey.size() >= 6 && (key.ends_with(fkey) || fkey.ends_with(key)));
+					if (match) {
+						s.coverFolder = path;
+						++withCovers;
+						break;
+					}
+				}
+			}
+			g_collection.clear();
+			for (auto& [key, s] : byKey) {
+				g_collection.push_back(std::move(s));
+			}
+			std::ranges::sort(g_collection, [](const auto& a, const auto& b) { return mr::names::NaturalLess(a.name, b.name); });
+			std::size_t vols = 0;
+			for (const auto& s : g_collection) {
+				vols += s.volumes.size();
+			}
+			spdlog::info("Collection: {} manga books in {} series in the game, covers for {} series", vols, g_collection.size(), withCovers);
+		}
+
+		fs::path CoverTexture(const CollectionSeries& a_s, const CollectionVolume& a_v)
+		{
+			if (a_s.coverFolder.empty()) {
+				return {};
+			}
+			static std::map<std::wstring, bool> exists;  // render thread only
+			const auto                          file = a_s.coverFolder / (a_s.coverFolder.filename().wstring() + std::format(L"{:02}_d.dds", a_v.ordinal));
+			auto [it, fresh] = exists.try_emplace(file.wstring(), false);
+			if (fresh) {
+				std::error_code ec;
+				it->second = fs::exists(file, ec);
+			}
+			return it->second ? file : fs::path{};
+		}
+
+		// ================================================================ the library screen's rows
+		struct Tile
+		{
+			int         number = 0;
+			std::string label;     // "01", "1-2"
+			std::string book;      // the book's name (empty: a file with no book in the game)
+			bool        carried = false;
+			bool        hasBook = false;
+			int         file = -1;  // g_lib.volumes index
+			fs::path    cover;      // cover texture (empty: the file's first page, or nothing)
+		};
+		struct Row
+		{
+			std::string       name;
+			std::string       key;
+			std::vector<Tile> tiles;
+			int               carried = 0;
+			int               total = 0;
+			bool              hasBooks = false;
+		};
+		std::vector<Row> g_rows;
+		int              g_rowsFrom = -1;  // g_carriedVersion they were built from
+		bool             g_showAll = false;
+		int              g_seriesCount = 0, g_carriedCount = 0;
+		float            g_libScroll = 0.0f, g_libScrollTarget = 0.0f;
+		int              g_libSel = -1;  // keyboard / controller selection
+		bool             g_libSelVisible = false;
+
+		void BuildRows()
 		{
 			std::vector<Carried> carried;
 			{
 				std::lock_guard lk(g_carryMtx);
 				carried = g_carried;
 			}
-			g_entriesFrom = g_carriedVersion;
-			g_entries.clear();
-			std::set<std::pair<std::string, int>> seen;
+			g_rowsFrom = g_carriedVersion;
+			std::set<std::pair<std::string, int>> have;
 			for (const auto& c : carried) {
-				const auto key = mr::names::Key(c.series);
-				if (!seen.insert({ key, c.volume }).second) {
+				have.insert({ mr::names::Key(c.series), c.volume });
+			}
+			const auto fileOf = [&](const std::string& a_key, int a_n) {
+				for (int i = 0; i < static_cast<int>(g_lib.volumes.size()); ++i) {
+					if (g_lib.volumes[i].seriesKey == a_key && g_lib.volumes[i].number == a_n) {
+						return i;
+					}
+				}
+				return -1;
+			};
+			g_rows.clear();
+			std::set<std::string> done;
+			g_carriedCount = static_cast<int>(have.size());
+			g_seriesCount = 0;
+			if (g_collectionReady) {
+				for (const auto& s : g_collection) {
+					++g_seriesCount;
+					Row r{ s.name, s.key, {}, 0, static_cast<int>(s.volumes.size()), true };
+					for (const auto& v : s.volumes) {
+						const bool c = have.contains({ s.key, v.number });
+						r.carried += c;
+						if (!c && !Cfg().showUnfound) {
+							continue;
+						}
+						r.tiles.push_back({ v.number, v.label, v.book, c, true, fileOf(s.key, v.number), CoverTexture(s, v) });
+					}
+					// files of this series with no book in the game
+					for (int i = 0; i < static_cast<int>(g_lib.volumes.size()); ++i) {
+						const auto& f = g_lib.volumes[i];
+						if (f.seriesKey == s.key && std::ranges::none_of(s.volumes, [&](const auto& v) { return v.number == f.number; })) {
+							r.tiles.push_back({ f.number, std::format("{:02}", f.number), {}, false, false, i, {} });
+						}
+					}
+					if (r.carried > 0 || g_showAll) {
+						std::ranges::sort(r.tiles, {}, &Tile::number);
+						g_rows.push_back(std::move(r));
+					}
+					done.insert(s.key);
+				}
+			}
+			// your own manga: series folders with no books in the game (always readable: there's nothing to find)
+			for (int i = 0; i < static_cast<int>(g_lib.volumes.size()); ++i) {
+				const auto& f = g_lib.volumes[i];
+				if (done.contains(f.seriesKey)) {
 					continue;
 				}
-				Entry e{ c.series, key, c.volume, -1, c.series };
-				for (int i = 0; i < static_cast<int>(g_lib.volumes.size()); ++i) {
-					if (g_lib.volumes[i].seriesKey == key && g_lib.volumes[i].number == c.volume) {
-						e.vol = i;
-						e.series = g_lib.volumes[i].series;
-						break;
-					}
+				auto it = std::ranges::find(g_rows, f.seriesKey, &Row::key);
+				if (it == g_rows.end()) {
+					g_rows.push_back({ f.series, f.seriesKey, {}, 0, 0, false });
+					it = std::prev(g_rows.end());
+					++g_seriesCount;
 				}
-				g_entries.push_back(std::move(e));
+				it->tiles.push_back({ f.number, std::format("{:02}", f.number), {}, false, false, i, {} });
+				++it->total;
 			}
-			if (g_showAll || !cfg.onlyCarried) {
-				for (int i = 0; i < static_cast<int>(g_lib.volumes.size()); ++i) {
-					const auto& v = g_lib.volumes[i];
-					if (seen.insert({ v.seriesKey, v.number }).second) {
-						g_entries.push_back({ v.series, v.seriesKey, v.number, i, v.series });
-					}
+			// series you've started first, then the rest, each by name
+			std::ranges::stable_sort(g_rows, [](const Row& a, const Row& b) {
+				const bool sa = a.carried > 0 || !a.hasBooks, sb = b.carried > 0 || !b.hasBooks;
+				if (sa != sb) {
+					return sa;
 				}
-			}
-			std::ranges::sort(g_entries, [](const Entry& a, const Entry& b) {
-				if (a.seriesKey != b.seriesKey) {
-					return mr::names::NaturalLess(a.series, b.series);
-				}
-				return a.number < b.number;
+				return mr::names::NaturalLess(a.name, b.name);
 			});
-			if (g_libSel >= static_cast<int>(g_entries.size())) {
-				g_libSel = static_cast<int>(g_entries.size()) - 1;
-			}
 		}
 
 		void OpenLibrary()
@@ -953,8 +1058,8 @@ namespace Reader
 			CloseBook();
 			Rescan();
 			GatherCarried();
-			g_entriesFrom = -1;
-			BuildEntries();
+			g_rowsFrom = -1;
+			BuildRows();
 			g_screen = Screen::Library;
 		}
 
@@ -968,8 +1073,8 @@ namespace Reader
 				return;
 			}
 			g_open = a_on;
-			Input::SetBlocking(a_on && dbg.blockInput);
-			if (dbg.blockInput) {
+			Input::SetBlocking(a_on && g_dbg.blockInput);
+			if (g_dbg.blockInput) {
 				if (a_on) {
 					Input::Rehook(2);
 				}
@@ -1018,7 +1123,7 @@ namespace Reader
 		Pad ReadPad()
 		{
 			Pad p;
-			if (!cfg.controller) {
+			if (!Cfg().controller) {
 				return p;
 			}
 			if (!g_xtried) {
@@ -1077,6 +1182,20 @@ namespace Reader
 			return ranges;
 		}
 
+		// Barlow Condensed, made for the size it's drawn at: SemiBold big (titles) and small (labels), Medium small
+		ImFont* g_fBoldBig = nullptr;
+		ImFont* g_fBoldSmall = nullptr;
+		ImFont* g_fMedSmall = nullptr;
+		bool    g_fontsMissing = false;
+		constexpr float kBigPx = 28.0f, kSmallPx = 18.0f;  // design pixels they're made for
+
+		// The biggest unit either window uses: fonts are made for it, and drawn smaller where needed
+		float WantedFontUnit()
+		{
+			const auto& c = Cfg();
+			return (g_displayH / 800.0f) * ((std::max)(c.reader.textPct, c.library.textPct) / 80.0f);
+		}
+
 		void ApplyFonts()
 		{
 			auto& io = ImGui::GetIO();
@@ -1086,9 +1205,11 @@ namespace Reader
 			io.Fonts->Clear();
 			std::error_code   ec;
 			const std::string dir = ToUtf8(fs::absolute(fs::path(L"Data\\F4SE\\Plugins\\MangaReader\\Fonts"), ec).wstring()) + "\\";
-			const std::string reg = dir + "Inter-Regular.ttf", semi = dir + "Inter-SemiBold.ttf";
-			const bool        have = fs::exists(fs::path(FromUtf8(reg)), ec) && fs::exists(fs::path(FromUtf8(semi)), ec);
-			g_k = (std::max)(1.0f, g_displayH / 1080.0f) * cfg.uiScale;
+			const std::string semi = dir + "BarlowCondensed-SemiBold.ttf", med = dir + "BarlowCondensed-Medium.ttf";
+			const bool        have = fs::exists(fs::path(FromUtf8(semi)), ec) && fs::exists(fs::path(FromUtf8(med)), ec);
+			g_fontsMissing = !have;
+			const float u = WantedFontUnit();
+			g_fontBuiltFor = u;
 			const auto load = [&](const std::string& a_path, float a_px) -> ImFont* {
 				ImFontConfig fc;
 				fc.OversampleH = 2;
@@ -1099,12 +1220,11 @@ namespace Reader
 				fc.SizePixels = a_px;
 				return io.Fonts->AddFontDefault(&fc);
 			};
-			g_fBody = load(reg, std::round(16.0f * g_k));
-			g_fSmall = load(reg, std::round(13.0f * g_k));
-			g_fTitle = load(semi, std::round(19.0f * g_k));
-			g_fBig = load(semi, std::round(28.0f * g_k));
-			io.FontDefault = g_fBody;
-			spdlog::info("UI: scale {:.2f}, fonts {}", g_k, have ? "Inter" : "MISSING (Data\\F4SE\\Plugins\\MangaReader\\Fonts) - using ImGui's own");
+			g_fBoldBig = load(semi, std::round(kBigPx * u));
+			g_fBoldSmall = load(semi, std::round(kSmallPx * u));
+			g_fMedSmall = load(med, std::round(kSmallPx * u));
+			io.FontDefault = g_fBoldSmall;
+			spdlog::info("UI: fonts made for {:.2f}x ({})", u, have ? "Barlow Condensed" : "MISSING (Data\\F4SE\\Plugins\\MangaReader\\Fonts) - using ImGui's own");
 		}
 
 		bool InitImGui()
@@ -1118,6 +1238,77 @@ namespace Reader
 			ApplyFonts();
 			return ImGui_ImplDX11_Init(g_dev, g_ctx);
 		}
+
+		// The font for text a_px design pixels tall (in this window's unit)
+		ImFont* Bold(float a_px) { return a_px > (kSmallPx + kBigPx) * 0.5f ? g_fBoldBig : g_fBoldSmall; }
+		ImFont* Medium(float) { return g_fMedSmall; }
+
+		// The length of the UTF-8 letter that starts at a_p
+		int Utf8Len(const char* a_p, const char* a_end)
+		{
+			const auto c = static_cast<unsigned char>(*a_p);
+			const int  n = c < 0x80 ? 1 : (c >> 5) == 0x6 ? 2 : (c >> 4) == 0xE ? 3 : (c >> 3) == 0x1E ? 4 : 1;
+			return static_cast<int>((std::min)(static_cast<std::ptrdiff_t>(n), a_end - a_p));
+		}
+
+		// Letters spaced out a little, like the design's letter-spacing (a_em: of the text's size)
+		float SpacedWidth(ImFont* a_f, float a_size, std::string_view a_t, float a_em)
+		{
+			if (a_t.empty()) {
+				return 0.0f;
+			}
+			float       w = 0.0f;
+			const char* p = a_t.data();
+			const char* e = p + a_t.size();
+			int         n = 0;
+			while (p < e) {
+				const int len = Utf8Len(p, e);
+				w += a_f->CalcTextSizeA(a_size, FLT_MAX, 0.0f, p, p + len).x;
+				p += len;
+				++n;
+			}
+			return w + a_size * a_em * (n - 1);
+		}
+
+		void Spaced(ImDrawList* a_dl, ImFont* a_f, float a_size, ImVec2 a_p, ImU32 a_col, std::string_view a_t, float a_em)
+		{
+			const char* p = a_t.data();
+			const char* e = p + a_t.size();
+			float       x = a_p.x;
+			while (p < e) {
+				const int len = Utf8Len(p, e);
+				a_dl->AddText(a_f, a_size, ImVec2(std::round(x), a_p.y), a_col, p, p + len);
+				x += a_f->CalcTextSizeA(a_size, FLT_MAX, 0.0f, p, p + len).x + a_size * a_em;
+				p += len;
+			}
+		}
+
+		// Spaced capitals, shortened to fit a_maxW; returns the width drawn
+		float Caps(ImDrawList* a_dl, float a_px, bool a_bold, ImVec2 a_p, ImU32 a_col, const std::string& a_t, float a_em, float a_maxW = FLT_MAX)
+		{
+			const float size = U(a_px);
+			ImFont*     f = a_bold ? Bold(a_px) : Medium(a_px);
+			std::string s = Upper(a_t);
+			if (SpacedWidth(f, size, s, a_em) > a_maxW) {
+				while (!s.empty() && SpacedWidth(f, size, s + "...", a_em) > a_maxW) {
+					s.pop_back();
+					while (!s.empty() && (static_cast<unsigned char>(s.back()) & 0xC0) == 0x80) {
+						s.pop_back();
+					}
+				}
+				s += "...";
+			}
+			if (a_dl) {
+				Spaced(a_dl, f, size, a_p, a_col, s, a_em);
+			}
+			return SpacedWidth(f, size, s, a_em);
+		}
+		float CapsWidth(float a_px, bool a_bold, const std::string& a_t, float a_em)
+		{
+			return SpacedWidth(a_bold ? Bold(a_px) : Medium(a_px), U(a_px), Upper(a_t), a_em);
+		}
+		// The height of a line of text (for centring)
+		float LineH(float a_px) { return U(a_px) * 1.18f; }
 
 		// ================================================================ one frame's mouse
 		struct Mouse
@@ -1152,8 +1343,8 @@ namespace Reader
 				case InputMsg::Kind::MouseMove:
 					{
 						const ImVec2 before = g_mouse;
-						g_mouse.x = std::clamp(g_mouse.x + m.x * cfg.mouseSpeed, 0.0f, g_displayW - 1.0f);
-						g_mouse.y = std::clamp(g_mouse.y + m.y * cfg.mouseSpeed, 0.0f, g_displayH - 1.0f);
+						g_mouse.x = std::clamp(g_mouse.x + m.x * Cfg().mouseSpeed, 0.0f, g_displayW - 1.0f);
+						g_mouse.y = std::clamp(g_mouse.y + m.y * Cfg().mouseSpeed, 0.0f, g_displayH - 1.0f);
 						g_m.moved += g_mouse - before;
 						break;
 					}
@@ -1187,22 +1378,37 @@ namespace Reader
 			return acts;
 		}
 
+		// ================================================================ HUD widgets
 		bool Inside(ImVec2 a_p, ImVec2 a_a, ImVec2 a_b) { return a_p.x >= a_a.x && a_p.y >= a_a.y && a_p.x < a_b.x && a_p.y < a_b.y; }
 
-		// A text button. a_on: drawn as switched on.
-		bool Button(ImDrawList* a_dl, ImVec2 a_pos, const std::string& a_label, float a_alpha, bool a_on = false, ImVec2* a_size = nullptr)
+		bool   g_popupOpen = false;  // the quick settings under the gear
+		bool   g_modalHit = false;   // this frame's press landed on the popup: nothing under it gets it
+		ImVec2 g_popA{}, g_popB{};   // where the popup was last frame
+
+		// At the start of a frame: while the popup is open it takes every press (one outside it just closes it)
+		void ModalStart()
 		{
-			const float  fs = S(14.0f);
-			const ImVec2 ts = TextSize(g_fBody, fs, a_label);
-			const ImVec2 size(ts.x + S(22.0f), S(30.0f));
-			if (a_size) {
-				*a_size = size;
+			g_modalHit = g_popupOpen && g_m.pressed;
+			if (g_modalHit) {
+				g_uiHit = true;
+				if (!Inside(g_m.pos, g_popA, g_popB)) {
+					g_popupOpen = false;
+				}
 			}
-			const ImVec2 b = a_pos + size;
-			const bool   hover = a_alpha > 0.3f && Inside(g_m.pos, a_pos, b);
-			a_dl->AddRectFilled(a_pos, b, Alpha(a_on ? IM_COL32(255, 126, 182, 60) : hover ? IM_COL32(255, 255, 255, 34) : IM_COL32(255, 255, 255, 16), a_alpha), S(7.0f));
-			a_dl->AddRect(a_pos, b, Alpha(a_on ? kAccent : IM_COL32(255, 255, 255, hover ? 70 : 34), a_alpha), S(7.0f), 0, S(1.0f));
-			Text(a_dl, g_fBody, fs, a_pos + ImVec2(S(11.0f), (size.y - ts.y) * 0.5f), Alpha(a_on ? kText : hover ? kText : kDim, a_alpha), a_label);
+		}
+
+		// An invisible button: hover highlight (rounded), returns true when clicked
+		bool HitButton(ImDrawList* a_dl, ImVec2 a_a, ImVec2 a_b, float a_round, bool a_circle = false, bool a_on = false)
+		{
+			const bool hover = !g_modalHit && Inside(g_m.pos, a_a, a_b);
+			if (hover || a_on) {
+				const ImU32 c = a_on ? Accent(0.22f) : Accent(0.14f);
+				if (a_circle) {
+					a_dl->AddCircleFilled((a_a + a_b) * 0.5f, (a_b.x - a_a.x) * 0.5f, c, 40);
+				} else {
+					a_dl->AddRectFilled(a_a, a_b, c, a_round);
+				}
+			}
 			if (hover && g_m.pressed) {
 				g_uiHit = true;
 				return true;
@@ -1210,20 +1416,207 @@ namespace Reader
 			return false;
 		}
 
+		// A panel: chamfered corners, the line colour all round
+		void Panel(ImDrawList* a_dl, ImVec2 a_a, ImVec2 a_b, float a_cutPx)
+		{
+			hud::Chamfer(a_dl, a_a, a_b, U(a_cutPx), hud::kPanel, hud::kLine, U(1.5f));
+		}
+
+		// The dash between a title and its second line
+		void Dash(ImDrawList* a_dl, ImVec2 a_p)
+		{
+			a_dl->AddRectFilled(a_p, a_p + ImVec2(U(18.0f), U(2.0f)), hud::kLine);
+		}
+
+		// A divider between buttons
+		void Divider(ImDrawList* a_dl, ImVec2 a_center, float a_hPx, float a_wPx = 2.0f)
+		{
+			a_dl->AddRectFilled(a_center - ImVec2(U(a_wPx) * 0.5f, U(a_hPx) * 0.5f), a_center + ImVec2(U(a_wPx) * 0.5f, U(a_hPx) * 0.5f), hud::kLine);
+		}
+
+		// A slider like the page bar, for the quick settings: a label, its value, and a track. Returns true when let go
+		// after a change. a_id: which slider is held.
+		int g_sliderHeld = -1;
+		bool Slider(ImDrawList* a_dl, int a_id, ImVec2 a_p, float a_w, const std::string& a_label, int* a_v, int a_min, int a_max)
+		{
+			const float labelPx = 17.0f;
+			Caps(a_dl, labelPx, true, a_p, hud::kTextDim, a_label, 0.08f, a_w * 0.75f);
+			const std::string val = std::to_string(*a_v) + "%";
+			const float       vw = CapsWidth(labelPx, true, val, 0.06f);
+			Caps(a_dl, labelPx, true, ImVec2(a_p.x + a_w - vw, a_p.y), hud::kText, val, 0.06f);
+			const float  ty = a_p.y + LineH(labelPx) + U(14.0f);
+			const ImVec2 ta(a_p.x + U(10.0f), ty - U(3.0f)), tb(a_p.x + a_w - U(10.0f), ty + U(3.0f));
+			const ImVec2 hitA(a_p.x, ty - U(14.0f)), hitB(a_p.x + a_w, ty + U(14.0f));
+			if (!g_modalHit && g_m.pressed && Inside(g_m.pos, hitA, hitB)) {
+				g_sliderHeld = a_id;
+				g_uiHit = true;
+			}
+			bool done = false;
+			if (g_sliderHeld == a_id) {
+				const float t = std::clamp((g_m.pos.x - ta.x) / (tb.x - ta.x), 0.0f, 1.0f);
+				*a_v = a_min + static_cast<int>(std::lround(t * (a_max - a_min) / 5.0f)) * 5;
+				*a_v = std::clamp(*a_v, a_min, a_max);
+				if (!g_m.down) {
+					g_sliderHeld = -1;
+					done = true;
+				}
+			}
+			const float t = static_cast<float>(*a_v - a_min) / (a_max - a_min);
+			const float kx = ta.x + (tb.x - ta.x) * t;
+			a_dl->AddRectFilled(ta, tb, Accent(0.13f), U(3.0f));
+			a_dl->AddRectFilled(ta, ImVec2(kx, tb.y), Accent(), U(3.0f));
+			a_dl->AddCircleFilled(ImVec2(kx, ty), U(10.0f), IM_COL32(10, 15, 10, 255), 28);
+			a_dl->AddCircle(ImVec2(kx, ty), U(9.0f), Accent(), 28, U(2.5f));
+			return done;
+		}
+
+		// A tick box with a label after it (spaced capitals). Returns true when clicked.
+		bool Tick(ImDrawList* a_dl, ImVec2 a_p, float a_h, const std::string& a_label, bool a_on, float* a_width = nullptr)
+		{
+			const float  box = U(22.0f), labelPx = 19.0f;
+			const float  lw = CapsWidth(labelPx, true, a_label, 0.08f);
+			const float  w = box + U(10.0f) + lw;
+			if (a_width) {
+				*a_width = w;
+			}
+			if (!a_dl) {
+				return false;
+			}
+			const ImVec2 ba(a_p.x, a_p.y + (a_h - box) * 0.5f);
+			const bool   hover = !g_modalHit && Inside(g_m.pos, a_p, a_p + ImVec2(w, a_h));
+			a_dl->AddRect(ba, ba + ImVec2(box, box), Accent(hover ? 1.0f : 0.9f), U(4.0f), 0, U(1.5f));
+			if (a_on) {
+				// a tick
+				const ImVec2 pts[3] = { ba + ImVec2(box * 0.24f, box * 0.52f), ba + ImVec2(box * 0.43f, box * 0.7f), ba + ImVec2(box * 0.78f, box * 0.3f) };
+				a_dl->AddPolyline(pts, 3, Accent(), 0, U(2.2f));
+			}
+			Caps(a_dl, labelPx, true, ImVec2(ba.x + box + U(10.0f), a_p.y + (a_h - LineH(labelPx)) * 0.5f), hover ? hud::kText : hud::kTextDim, a_label, 0.08f);
+			if (hover && g_m.pressed) {
+				g_uiHit = true;
+				return true;
+			}
+			return false;
+		}
+
+		void DrawToast(ImDrawList* a_dl, ImVec2 a_centerBottom)
+		{
+			if (g_toast.empty() || g_time - g_toastAt > 2.4f) {
+				return;
+			}
+			const float a = std::clamp((2.4f - (g_time - g_toastAt)) / 0.4f, 0.0f, 1.0f);
+			const float px = 19.0f;
+			const float tw = CapsWidth(px, true, g_toast, 0.08f);
+			const ImVec2 size(tw + U(48.0f), U(46.0f));
+			const ImVec2 ta(a_centerBottom.x - size.x * 0.5f, a_centerBottom.y - size.y);
+			hud::Chamfer(a_dl, ta, ta + size, U(10.0f), hud::Fade(hud::kPanel, a), hud::Fade(Accent(), a * 0.8f), U(1.5f));
+			Caps(a_dl, px, true, ImVec2(ta.x + U(24.0f), ta.y + (size.y - LineH(px)) * 0.5f), hud::Fade(hud::kText, a), g_toast, 0.08f);
+		}
+
+		// ================================================================ the window: where it is and how big
+		// The design is 1088 x 728 on an 800 pixel high screen; the size setting is how much of the screen's height it
+		// takes (100% = nearly all of it), the text size setting scales everything inside (80% = as designed).
+		Win Place(const Settings::Window& a_w)
+		{
+			Win         w;
+			float       h = g_displayH * 0.94f * a_w.sizePct / 100.0f;
+			float       wd = h * (1088.0f / 728.0f);
+			const float maxW = g_displayW * 0.98f;
+			if (wd > maxW) {
+				wd = maxW;
+			}
+			h = (std::min)(h, g_displayH);
+			const float x = (g_displayW - wd) * (a_w.posX / 100.0f);
+			const float y = (g_displayH - h) * (a_w.posY / 100.0f);
+			w.a = ImVec2(std::round(x), std::round(y));
+			w.b = ImVec2(std::round(x + wd), std::round(y + h));
+			w.u = (g_displayH / 800.0f) * (a_w.textPct / 80.0f);
+			return w;
+		}
+
+		// Dragging the title bar moves the window
+		bool   g_moving = false;
+		ImVec2 g_moveGrab{};
+		void   MoveWindow(Settings::Window& a_w, ImVec2 a_barA, ImVec2 a_barB)
+		{
+			if (g_m.pressed && !g_uiHit && !g_modalHit && Inside(g_m.pos, a_barA, a_barB)) {
+				g_moving = true;
+				g_moveGrab = g_m.pos - g_win.a;
+				g_uiHit = true;
+			}
+			if (!g_moving) {
+				return;
+			}
+			const ImVec2 size = g_win.b - g_win.a;
+			const ImVec2 to = g_m.pos - g_moveGrab;
+			const float  freeX = g_displayW - size.x, freeY = g_displayH - size.y;
+			if (freeX > 1.0f) {
+				a_w.posX = std::clamp(static_cast<int>(std::lround(to.x / freeX * 100.0f)), 0, 100);
+			}
+			if (freeY > 1.0f) {
+				a_w.posY = std::clamp(static_cast<int>(std::lround(to.y / freeY * 100.0f)), 0, 100);
+			}
+			if (!g_m.down) {
+				g_moving = false;
+				Settings::Changed();
+			}
+		}
+
+		void Backdrop(ImDrawList* a_dl, const Settings::Window& a_w)
+		{
+			if (a_w.dimPct > 0) {
+				a_dl->AddRectFilled(ImVec2(0, 0), ImVec2(g_displayW, g_displayH), IM_COL32(4, 7, 4, static_cast<int>(a_w.dimPct * 2.55f)));
+			}
+		}
+
+		// The quick settings under the gear: this window's size, text and backdrop
+		void DrawQuickSettings(ImDrawList* a_dl, ImVec2 a_anchor, Settings::Window& a_w)
+		{
+			const float  w = U(330.0f);
+			const ImVec2 a(a_anchor.x - w, a_anchor.y + U(8.0f));
+			const float  pad = U(22.0f);
+			const float  rowH = LineH(17.0f) + U(30.0f);
+			const float  noteW = w - pad * 2.0f;
+			const std::string note = T("reader.quick.note");
+			const ImVec2 ns = TextSize(Medium(16.0f), U(16.0f), note, noteW);
+			const ImVec2 b(a.x + w, a.y + pad + LineH(19.0f) + U(16.0f) + rowH * 3.0f + U(6.0f) + ns.y + pad);
+			g_popA = a;
+			g_popB = b;
+			const bool modal = g_modalHit;
+			g_modalHit = false;  // its own sliders take the press
+			Panel(a_dl, a, b, 12.0f);
+			float y = a.y + pad;
+			Caps(a_dl, 19.0f, true, ImVec2(a.x + pad, y), hud::kText, T("reader.quick.title"), 0.08f, noteW);
+			y += LineH(19.0f) + U(16.0f);
+			bool done = false;
+			done |= Slider(a_dl, 10, ImVec2(a.x + pad, y), noteW, T("reader.quick.size"), &a_w.sizePct, 40, 100);
+			y += rowH;
+			done |= Slider(a_dl, 11, ImVec2(a.x + pad, y), noteW, T("reader.quick.text"), &a_w.textPct, 50, 150);
+			y += rowH;
+			done |= Slider(a_dl, 12, ImVec2(a.x + pad, y), noteW, T("reader.quick.dim"), &a_w.dimPct, 0, 95);
+			y += rowH + U(6.0f);
+			Text(a_dl, Medium(16.0f), U(16.0f), ImVec2(a.x + pad, y), hud::kTextMuted, note, noteW);
+			if (done) {
+				Settings::Changed();
+			}
+			g_modalHit = modal;
+		}
+
 		// ================================================================ the reader
 		struct Placed
 		{
 			int    page = 0;
-			ImVec2 a, b;  // on screen
+			ImVec2 a, b;  // on screen at zoom 1
 		};
 
-		bool  g_dragging = false;
+		ImVec2 g_areaA{}, g_areaB{};  // where the pages go (between the bars)
+		bool   g_dragging = false;
 		ImVec2 g_pressAt{};
-		bool  g_pressOnUi = false;
-		bool  g_scrubbing = false;
-		float g_uiAlpha = 1.0f;
-		float g_lastReleaseAt = -100.0f;
+		bool   g_pressOnUi = false;
+		bool   g_scrubbing = false;
+		float  g_lastReleaseAt = -100.0f;
 		ImVec2 g_lastReleasePos{};
+
+		ImVec2 AreaCenter() { return (g_areaA + g_areaB) * 0.5f; }
 
 		float Aspect(int a_page)
 		{
@@ -1239,41 +1632,45 @@ namespace Reader
 			return 0.7f;
 		}
 
-		// the spread at zoom 1, centred on the screen
+		// the spread at zoom 1, centred in the page area (a_gap: the line between two pages)
 		std::vector<Placed> BaseLayout(const mr::Spread& a_sp)
 		{
 			std::vector<int> order;
 			if (a_sp.second < 0) {
 				order = { a_sp.first };
-			} else if (cfg.rightToLeft) {
+			} else if (Cfg().rightToLeft) {
 				order = { a_sp.second, a_sp.first };
 			} else {
 				order = { a_sp.first, a_sp.second };
 			}
-			float h = g_displayH * 0.965f;
-			float total = 0.0f;
+			const float frame = U(3.0f);
+			const float gap = order.size() > 1 ? frame : 0.0f;
+			const float availW = (std::max)(U(40.0f), g_areaB.x - g_areaA.x - U(8.0f) - frame * 2.0f - gap);
+			const float availH = (std::max)(U(40.0f), g_areaB.y - g_areaA.y - U(8.0f) - frame * 2.0f);
+			float       h = availH;
+			float       total = 0.0f;
 			for (const int p : order) {
 				total += Aspect(p) * h;
 			}
-			const float maxW = g_displayW * 0.985f;
-			if (total > maxW) {
-				h *= maxW / total;
-				total = maxW;
+			if (total > availW) {
+				h *= availW / total;
+				total = availW;
 			}
 			std::vector<Placed> out;
-			float               x = (g_displayW - total) * 0.5f;
-			const float         y = (g_displayH - h) * 0.5f;
+			const ImVec2        c = AreaCenter();
+			float               x = c.x - (total + gap) * 0.5f;
+			const float         y = c.y - h * 0.5f;
 			for (const int p : order) {
 				const float w = Aspect(p) * h;
-				out.push_back({ p, ImVec2(x, y), ImVec2(x + w, y + h) });
-				x += w;
+				out.push_back({ p, ImVec2(std::round(x), std::round(y)), ImVec2(std::round(x + w), std::round(y + h)) });
+				x += w + gap;
 			}
 			return out;
 		}
 
 		ImVec2 ToScreen(ImVec2 a_p)
 		{
-			const ImVec2 c(g_displayW * 0.5f, g_displayH * 0.5f);
+			const ImVec2 c = AreaCenter();
 			return c + (a_p - c) * g_zoom + g_pan;
 		}
 
@@ -1288,24 +1685,24 @@ namespace Reader
 				lo = ImVec2((std::min)(lo.x, p.a.x), (std::min)(lo.y, p.a.y));
 				hi = ImVec2((std::max)(hi.x, p.b.x), (std::max)(hi.y, p.b.y));
 			}
-			const ImVec2 c(g_displayW * 0.5f, g_displayH * 0.5f);
-			const auto   axis = [&](float a_lo, float a_hi, float a_c, float a_screen, float& a_pan) {
+			const ImVec2 c = AreaCenter();
+			const auto   axis = [&](float a_lo, float a_hi, float a_c, float a_from, float a_to, float& a_pan) {
                 const float sLo = a_c + (a_lo - a_c) * g_zoom;  // edges at pan 0
                 const float sHi = a_c + (a_hi - a_c) * g_zoom;
-                if (sHi - sLo <= a_screen) {
+                if (sHi - sLo <= a_to - a_from) {
                     a_pan = 0.0f;  // fits: centred
                     return;
                 }
-                a_pan = std::clamp(a_pan, a_screen - sHi, -sLo);
+                a_pan = std::clamp(a_pan, a_to - sHi, a_from - sLo);
 			};
-			axis(lo.x, hi.x, c.x, g_displayW, g_pan.x);
-			axis(lo.y, hi.y, c.y, g_displayH, g_pan.y);
+			axis(lo.x, hi.x, c.x, g_areaA.x, g_areaB.x, g_pan.x);
+			axis(lo.y, hi.y, c.y, g_areaA.y, g_areaB.y, g_pan.y);
 		}
 
 		void ZoomAt(float a_newZoom, ImVec2 a_at)
 		{
 			a_newZoom = std::clamp(a_newZoom, 1.0f, 6.0f);
-			const ImVec2 c(g_displayW * 0.5f, g_displayH * 0.5f);
+			const ImVec2 c = AreaCenter();
 			const float  k = a_newZoom / g_zoom;
 			g_pan = (a_at - c) - (a_at - c - g_pan) * k;
 			g_zoom = a_newZoom;
@@ -1322,7 +1719,7 @@ namespace Reader
 			const int  first = sp.empty() ? 0 : sp[s].first;
 			if (first != g_page) {
 				g_page = first;
-				if (cfg.resetZoomOnTurn) {
+				if (Cfg().resetZoomOnTurn) {
 					g_zoom = 1.0f;
 					g_pan = {};
 				}
@@ -1354,7 +1751,7 @@ namespace Reader
 		void ScreenSide(bool a_left)
 		{
 			// right to left: the page on the left is the next one
-			Turn((a_left == cfg.rightToLeft) ? +1 : -1);
+			Turn((a_left == Cfg().rightToLeft) ? +1 : -1);
 		}
 
 		void BackOrClose()
@@ -1367,21 +1764,59 @@ namespace Reader
 			}
 		}
 
+		void ToggleTwoPages()
+		{
+			Cfg().twoPages = !Cfg().twoPages;
+			Settings::Changed();
+			Toast(T(Cfg().twoPages ? "reader.twopages" : "reader.onepage"));
+		}
+
+		void ToggleDirection()
+		{
+			Cfg().rightToLeft = !Cfg().rightToLeft;
+			Settings::Changed();
+			Toast(T(Cfg().rightToLeft ? "reader.rtl" : "reader.ltr"));
+		}
+
+		void ResetZoom()
+		{
+			g_zoom = 1.0f;
+			g_pan = {};
+		}
+
+		std::string PageText(const std::vector<mr::Spread>& a_sp, int a_s)
+		{
+			if (g_book.pageCount <= 0 || a_sp.empty()) {
+				return {};
+			}
+			const auto& c = a_sp[a_s];
+			return c.second >= 0 ? F("reader.pages", { { "first", std::to_string(c.first + 1) }, { "second", std::to_string(c.second + 1) }, { "pages", std::to_string(g_book.pageCount) } }) :
+			                       F("reader.page", { { "page", std::to_string(c.first + 1) }, { "pages", std::to_string(g_book.pageCount) } });
+		}
+
 		void DrawReader(float a_dt, const std::vector<Act>& a_acts, const Pad& a_pad)
 		{
+			auto&       wcfg = Cfg().reader;
 			auto*       dl = ImGui::GetForegroundDrawList();
-			const auto  sp = Spreads();
+			g_win = Place(wcfg);
 			const bool  ready = g_book.pageCount > 0;
-			if (ready) {
-				g_page = sp.empty() ? 0 : sp[mr::SpreadOf(sp, std::clamp(g_page, 0, g_book.pageCount - 1))].first;
-			}
-			const int         s = ready ? mr::SpreadOf(sp, g_page) : 0;
-			const mr::Spread  cur = ready && !sp.empty() ? sp[s] : mr::Spread{ 0, -1 };
-			auto              base = ready ? BaseLayout(cur) : std::vector<Placed>{};
-			const ImVec2      center(g_displayW * 0.5f, g_displayH * 0.5f);
+
+			// ---- the window's parts (design: 62 top bar, 12 gaps, 104 bottom bar)
+			const ImVec2 wa = g_win.a, wb = g_win.b;
+			const float  topH = U(62.0f), gapH = U(12.0f), botH = U(104.0f);
+			const ImVec2 topA = wa, topB(wb.x, wa.y + topH);
+			const ImVec2 botA(wa.x, wb.y - botH), botB = wb;
+			g_areaA = ImVec2(wa.x, topB.y + gapH);
+			g_areaB = ImVec2(wb.x, botA.y - gapH);
+			const ImVec2 center = AreaCenter();
+			ModalStart();
 
 			// ---- actions
 			for (const Act a : a_acts) {
+				if (g_popupOpen && (a == Act::Back || a == Act::Close)) {
+					g_popupOpen = false;
+					continue;
+				}
 				switch (a) {
 				case Act::ScreenLeft: ScreenSide(true); break;
 				case Act::ScreenRight: ScreenSide(false); break;
@@ -1392,21 +1827,12 @@ namespace Reader
 				case Act::Back: BackOrClose(); return;
 				case Act::Close: CloseAll(); return;
 				case Act::LibraryKey: OpenLibrary(); return;
-				case Act::ToggleTwo:
-					cfg.twoPages = !cfg.twoPages;
-					SaveReaderToggles();
-					break;
-				case Act::ToggleDir:
-					cfg.rightToLeft = !cfg.rightToLeft;
-					SaveReaderToggles();
-					break;
+				case Act::ToggleTwo: ToggleTwoPages(); break;
+				case Act::ToggleDir: ToggleDirection(); break;
 				case Act::ToggleShift: g_shift = !g_shift; break;
 				case Act::ZoomIn: ZoomAt(g_zoom * 1.25f, center); break;
 				case Act::ZoomOut: ZoomAt(g_zoom / 1.25f, center); break;
-				case Act::ZoomReset:
-					g_zoom = 1.0f;
-					g_pan = {};
-					break;
+				case Act::ZoomReset: ResetZoom(); break;
 				default: break;
 				}
 			}
@@ -1419,24 +1845,25 @@ namespace Reader
 					ScreenSide(false);
 				}
 				if (a_pad.pressed & XINPUT_GAMEPAD_B) {
-					BackOrClose();
-					return;
+					if (g_popupOpen) {
+						g_popupOpen = false;
+					} else {
+						BackOrClose();
+						return;
+					}
 				}
 				if (a_pad.pressed & XINPUT_GAMEPAD_BACK) {
 					CloseAll();
 					return;
 				}
 				if (a_pad.pressed & XINPUT_GAMEPAD_Y) {
-					cfg.twoPages = !cfg.twoPages;
-					SaveReaderToggles();
+					ToggleTwoPages();
 				}
 				if (a_pad.pressed & XINPUT_GAMEPAD_X) {
-					cfg.rightToLeft = !cfg.rightToLeft;
-					SaveReaderToggles();
+					ToggleDirection();
 				}
 				if (a_pad.pressed & XINPUT_GAMEPAD_RIGHT_THUMB) {
-					g_zoom = 1.0f;
-					g_pan = {};
+					ResetZoom();
 				}
 				const float zoomRate = a_pad.rt - a_pad.lt;
 				if (std::fabs(zoomRate) > 0.05f) {
@@ -1444,7 +1871,7 @@ namespace Reader
 				}
 				const ImVec2 stick(a_pad.rx + a_pad.lx, a_pad.ry + a_pad.ly);
 				if (stick.x != 0.0f || stick.y != 0.0f) {
-					g_pan -= ImVec2(stick.x, -stick.y) * (S(1400.0f) * a_dt);
+					g_pan -= ImVec2(stick.x, -stick.y) * (U(1100.0f) * a_dt);
 				}
 			}
 			// held arrow keys / W S: move around a zoomed page
@@ -1457,31 +1884,212 @@ namespace Reader
 					v -= 1.0f;
 				}
 				if (v != 0.0f) {
-					g_pan.y += v * S(1100.0f) * a_dt;
+					g_pan.y += v * U(900.0f) * a_dt;
 				}
 			}
 			if (g_screen != Screen::Reading) {
 				return;
 			}
 
-			// ---- the bars: shown while the mouse moves, or near the top / bottom
-			const float topH = S(54.0f), botH = S(64.0f);
-			const bool  nearBars = g_m.pos.y < topH * 1.4f || g_m.pos.y > g_displayH - botH * 1.4f;
-			const bool  wantUi = !ready || g_time - g_lastMoveAt < 2.2f || nearBars || g_scrubbing;
-			g_uiAlpha += ((wantUi ? 1.0f : 0.0f) - g_uiAlpha) * (1.0f - std::exp(-a_dt * 9.0f));
+			// ---- backdrop
+			Backdrop(dl, wcfg);
 
-			// ---- mouse: wheel zooms where it points, drag moves, a click on a side turns the page
-			if (g_m.wheel != 0.0f && ready) {
+			// ---- top bar: title, volume and page, gear, library
+			const auto sp0 = Spreads();
+			const int  s0 = ready && !sp0.empty() ? mr::SpreadOf(sp0, std::clamp(g_page, 0, g_book.pageCount - 1)) : 0;
+			Panel(dl, topA, topB, 14.0f);
+			bool clickedGear = false, clickedLibrary = false;
+			{
+				const float  btn = U(44.0f);
+				const float  cy = (topA.y + topB.y) * 0.5f;
+				const ImVec2 libA(topB.x - U(24.0f) - btn, cy - btn * 0.5f);
+				const ImVec2 gearA(libA.x - U(16.0f) - btn, cy - btn * 0.5f);
+				clickedGear = HitButton(dl, gearA, gearA + ImVec2(btn, btn), U(8.0f), false, g_popupOpen);
+				hud::Gear(dl, gearA + ImVec2(btn, btn) * 0.5f, U(25.0f), IM_COL32(201, 216, 191, 255), U(1.8f));
+				clickedLibrary = HitButton(dl, libA, libA + ImVec2(btn, btn), U(8.0f));
+				hud::Shelf(dl, libA + ImVec2(btn, btn) * 0.5f, U(25.0f), Accent(), U(1.8f));
+				float             x = topA.x + U(24.0f);
+				const float       maxRight = gearA.x - U(16.0f);
+				std::string       sub = F("reader.sub", { { "volume", g_book.label } });
+				const std::string page = PageText(sp0, s0);
+				if (!page.empty()) {
+					sub += "  \xC2\xB7  " + F("reader.sub.page", { { "page", page } });
+				}
+				const float subW = CapsWidth(21.0f, true, sub, 0.08f);
+				const float titleMax = (std::max)(U(80.0f), maxRight - x - subW - U(16.0f) * 2.0f - U(18.0f));
+				const float tw = Caps(dl, 27.0f, true, ImVec2(x, cy - LineH(27.0f) * 0.5f), hud::kText, g_book.series, 0.05f, titleMax);
+				x += tw + U(16.0f);
+				Dash(dl, ImVec2(x, cy - U(1.0f)));
+				x += U(18.0f) + U(16.0f);
+				Caps(dl, 21.0f, true, ImVec2(x, cy - LineH(21.0f) * 0.5f), hud::kTextMuted, sub, 0.08f, (std::max)(U(30.0f), maxRight - x));
+			}
+			if (clickedGear) {
+				g_popupOpen = !g_popupOpen;
+			}
+			if (clickedLibrary) {
+				OpenLibrary();
+				return;
+			}
+
+			// ---- bottom bar: zoom | page bar | pages, direction, close
+			const float  side = std::clamp((wb.x - wa.x - gapH * 2.0f - U(260.0f)) * 0.5f, U(150.0f), U(300.0f));
+			const ImVec2 lA = botA, lB(botA.x + side, botB.y);
+			const ImVec2 rA(botB.x - side, botA.y), rB = botB;
+			const ImVec2 mA(lB.x + gapH, botA.y), mB(rA.x - gapH, botB.y);
+			Panel(dl, lA, lB, 22.0f);
+			Panel(dl, mA, mB, 22.0f);
+			Panel(dl, rA, rB, 22.0f);
+			const float cy = (botA.y + botB.y) * 0.5f;
+			{
+				// zoom: out, in, fit
+				const float d = U(56.0f), gap = (std::min)(U(26.0f), (side - d * 3.0f) / 4.0f);
+				float       x = (lA.x + lB.x) * 0.5f - (d * 3.0f + gap * 2.0f) * 0.5f;
+				for (int i = 0; i < 3; ++i) {
+					const ImVec2 a(x, cy - d * 0.5f), b(x + d, cy + d * 0.5f);
+					const ImVec2 c = (a + b) * 0.5f;
+					dl->AddCircle(c, d * 0.5f - U(0.75f), hud::kLine, 40, U(1.5f));
+					if (HitButton(dl, a, b, 0.0f, true) && ready) {
+						if (i == 0) {
+							ZoomAt(g_zoom / 1.25f, center);
+						} else if (i == 1) {
+							ZoomAt(g_zoom * 1.25f, center);
+						} else {
+							ResetZoom();
+						}
+					}
+					if (i == 0) {
+						hud::Minus(dl, c, U(24.0f), Accent(), U(2.0f));
+					} else if (i == 1) {
+						hud::ZoomIn(dl, c, U(26.0f), Accent(), U(2.0f));
+					} else {
+						hud::Fit(dl, c, U(24.0f), Accent(), U(2.0f));
+					}
+					x += d + gap;
+				}
+			}
+			{
+				// two pages, direction, close
+				const float d = U(60.0f), gap = (std::min)(U(18.0f), (side - d * 3.0f - U(4.0f)) / 6.0f);
+				float       x = (rA.x + rB.x) * 0.5f - (d * 3.0f + gap * 4.0f + U(4.0f)) * 0.5f;
+				for (int i = 0; i < 3; ++i) {
+					const ImVec2 a(x, cy - d * 0.5f), b(x + d, cy + d * 0.5f);
+					const ImVec2 c = (a + b) * 0.5f;
+					const bool   hit = HitButton(dl, a, b, U(10.0f));
+					if (i == 0) {
+						hud::Pages(dl, c, U(32.0f), hud::kText, U(1.8f), Cfg().twoPages);
+					} else if (i == 1) {
+						hud::Direction(dl, c, U(34.0f), hud::kText, Accent(), U(1.8f), Cfg().rightToLeft);
+					} else {
+						hud::Cross(dl, c, U(34.0f), hud::kText, U(2.0f));
+					}
+					if (hit) {
+						if (i == 0) {
+							ToggleTwoPages();
+						} else if (i == 1) {
+							ToggleDirection();
+						} else {
+							CloseAll();
+							return;
+						}
+					}
+					x += d;
+					if (i < 2) {
+						Divider(dl, ImVec2(x + gap + U(1.0f), cy), 44.0f);
+						x += gap * 2.0f + U(2.0f);
+					}
+				}
+			}
+
+			// ---- the page bar: chevrons on both sides, a track you can drag along, the page count under it
+			const bool rtl = Cfg().rightToLeft;
+			{
+				const ImVec2 cs(U(52.0f), U(60.0f));
+				const ImVec2 la(mA.x + U(30.0f), cy - cs.y * 0.5f), ra(mB.x - U(30.0f) - cs.x, cy - cs.y * 0.5f);
+				if (HitButton(dl, la, la + cs, U(8.0f))) {
+					ScreenSide(true);
+				}
+				hud::Chevron(dl, la + cs * 0.5f, U(30.0f), hud::kText, U(3.0f), true);
+				if (HitButton(dl, ra, ra + cs, U(8.0f))) {
+					ScreenSide(false);
+				}
+				hud::Chevron(dl, ra + cs * 0.5f, U(30.0f), hud::kText, U(3.0f), false);
+
+				const float  bx0 = la.x + cs.x + U(22.0f) + U(13.0f), bx1 = ra.x - U(22.0f) - U(13.0f);
+				const float  countPx = 24.0f;
+				const float  blockH = U(8.0f) + U(14.0f) + LineH(countPx);
+				const float  by = cy - blockH * 0.5f + U(6.0f) + U(4.0f);
+				if (ready && g_book.pageCount > 1 && bx1 > bx0) {
+					const ImVec2 hitA(bx0 - U(14.0f), by - U(16.0f)), hitB(bx1 + U(14.0f), by + U(16.0f));
+					if (g_m.pressed && !g_modalHit && Inside(g_m.pos, hitA, hitB)) {
+						g_scrubbing = true;
+						g_uiHit = true;
+					}
+					if (!g_m.down) {
+						g_scrubbing = false;
+					}
+					const auto toPage = [&](float a_x) {
+						float t = std::clamp((a_x - bx0) / (bx1 - bx0), 0.0f, 1.0f);
+						if (rtl) {
+							t = 1.0f - t;  // right to left: the bar fills from the right, like the book
+						}
+						return static_cast<int>(std::lround(t * (g_book.pageCount - 1)));
+					};
+					if (g_scrubbing) {
+						GoTo(toPage(g_m.pos.x), false);
+					}
+					const auto  spNow = Spreads();
+					const int   sNow = mr::SpreadOf(spNow, g_page);
+					const int   lastShown = spNow.empty() ? g_page : (std::max)(spNow[sNow].first, spNow[sNow].second);
+					const float t = static_cast<float>(lastShown) / (g_book.pageCount - 1);
+					const float fx = rtl ? bx1 - (bx1 - bx0) * t : bx0 + (bx1 - bx0) * t;
+					dl->AddRectFilled(ImVec2(bx0, by - U(4.0f)), ImVec2(bx1, by + U(4.0f)), Accent(0.13f), U(4.0f));
+					dl->AddRect(ImVec2(bx0, by - U(4.0f)), ImVec2(bx1, by + U(4.0f)), Accent(0.18f), U(4.0f), 0, U(1.0f));
+					const ImVec2 fa((std::min)(fx, rtl ? bx1 : bx0), by - U(4.0f)), fb((std::max)(fx, rtl ? bx1 : bx0), by + U(4.0f));
+					// a soft glow under the filled part
+					for (int i = 3; i >= 1; --i) {
+						const float o = U(2.0f) * i;
+						dl->AddRectFilled(fa - ImVec2(o, o), fb + ImVec2(o, o), Accent(0.06f), U(4.0f) + o);
+					}
+					dl->AddRectFilled(fa, fb, Accent(), U(4.0f));
+					for (int i = 3; i >= 1; --i) {
+						dl->AddCircleFilled(ImVec2(fx, by), U(13.0f) + U(2.5f) * i, Accent(0.07f), 32);
+					}
+					dl->AddCircleFilled(ImVec2(fx, by), U(13.0f), IM_COL32(10, 15, 10, 255), 32);
+					dl->AddCircle(ImVec2(fx, by), U(11.5f), Accent(), 32, U(3.0f));
+
+					const std::string count = PageText(spNow, sNow);
+					const float       cw = CapsWidth(countPx, true, count, 0.14f);
+					Caps(dl, countPx, true, ImVec2(((bx0 + bx1) - cw) * 0.5f, by + U(4.0f) + U(14.0f)), hud::kTextDim, count, 0.14f);
+
+					// the page under the mouse
+					if ((Inside(g_m.pos, hitA, hitB) && !g_popupOpen) || g_scrubbing) {
+						const std::string tip = std::to_string(toPage(g_m.pos.x) + 1);
+						const float       tw = CapsWidth(17.0f, true, tip, 0.06f);
+						const ImVec2      tp(std::clamp(g_m.pos.x, bx0, bx1) - tw * 0.5f, by - U(26.0f) - LineH(17.0f));
+						hud::Chamfer(dl, tp - ImVec2(U(10.0f), U(4.0f)), tp + ImVec2(tw + U(10.0f), LineH(17.0f) + U(4.0f)), U(5.0f), hud::kPanel, hud::kLine, U(1.0f));
+						Caps(dl, 17.0f, true, tp, hud::kText, tip, 0.06f);
+					}
+				} else {
+					const std::string msg = g_book.error.empty() ? std::string(T("reader.loading")) : std::string();
+					const float       cw = CapsWidth(countPx, true, msg, 0.14f);
+					Caps(dl, countPx, true, ImVec2(((bx0 + bx1) - cw) * 0.5f, cy - LineH(countPx) * 0.5f), hud::kTextDim, msg, 0.14f);
+				}
+			}
+
+			// ---- mouse in the page area: wheel zooms where it points, drag moves, a click on a side turns the page
+			const bool inArea = Inside(g_m.pos, g_areaA, g_areaB);
+			if (g_m.wheel != 0.0f && ready && inArea && !g_popupOpen) {
 				ZoomAt(g_zoom * std::pow(1.18f, g_m.wheel), g_m.pos);
 			}
+			MoveWindow(wcfg, topA, topB);
 			if (g_m.pressed) {
 				g_pressAt = g_m.pos;
 				g_dragging = false;
-				g_pressOnUi = g_uiAlpha > 0.3f && (g_m.pos.y < topH || g_m.pos.y > g_displayH - botH);
+				g_pressOnUi = g_uiHit || !inArea;
 			}
-			if (g_m.down && !g_pressOnUi && !g_scrubbing) {
+			if (g_m.down && !g_pressOnUi && !g_scrubbing && !g_moving) {
 				const ImVec2 d = g_m.pos - g_pressAt;
-				if (!g_dragging && d.x * d.x + d.y * d.y > S(6.0f) * S(6.0f)) {
+				if (!g_dragging && d.x * d.x + d.y * d.y > U(6.0f) * U(6.0f)) {
 					g_dragging = true;
 				}
 				if (g_dragging) {
@@ -1490,16 +2098,15 @@ namespace Reader
 			}
 			if (g_m.released) {
 				if (!g_dragging && !g_pressOnUi && !g_scrubbing && ready) {
-					const bool dbl = g_time - g_lastReleaseAt < 0.32f && std::fabs(g_m.pos.x - g_lastReleasePos.x) < S(12.0f);
-					const float x = g_m.pos.x / g_displayW;
+					const bool  dbl = g_time - g_lastReleaseAt < 0.32f && std::fabs(g_m.pos.x - g_lastReleasePos.x) < U(12.0f);
+					const float x = (g_m.pos.x - g_areaA.x) / (g_areaB.x - g_areaA.x);
 					if (x < 0.33f) {
 						ScreenSide(true);
 					} else if (x > 0.67f) {
 						ScreenSide(false);
 					} else if (dbl) {
 						if (g_zoom > 1.05f) {
-							g_zoom = 1.0f;
-							g_pan = {};
+							ResetZoom();
 						} else {
 							ZoomAt(2.5f, g_m.pos);
 						}
@@ -1511,36 +2118,54 @@ namespace Reader
 				g_pressOnUi = false;
 			}
 			if (g_m.rightPressed) {
-				BackOrClose();
-				return;
+				if (g_popupOpen) {
+					g_popupOpen = false;
+				} else {
+					BackOrClose();
+					return;
+				}
 			}
 
-			// the page may have turned above: lay it out again
-			const auto sp2 = Spreads();
-			const int  s2 = ready ? mr::SpreadOf(sp2, g_page) : 0;
-			base = ready && !sp2.empty() ? BaseLayout(sp2[s2]) : std::vector<Placed>{};
+			// ---- the pages (laid out after everything above, which may have turned the page)
+			const auto sp = Spreads();
+			const bool readyNow = g_book.pageCount > 0;
+			if (readyNow) {
+				g_page = sp.empty() ? 0 : sp[mr::SpreadOf(sp, std::clamp(g_page, 0, g_book.pageCount - 1))].first;
+			}
+			const auto base = readyNow && !sp.empty() ? BaseLayout(sp[mr::SpreadOf(sp, g_page)]) : std::vector<Placed>{};
 			ClampPan(base);
-
-			// ---- backdrop and pages
-			dl->AddRectFilled(ImVec2(0, 0), ImVec2(g_displayW, g_displayH), IM_COL32(6, 5, 9, static_cast<int>(cfg.backdropPct * 2.55f)));
+			dl->PushClipRect(g_areaA, g_areaB, true);
 			if (!g_book.error.empty()) {
 				const std::string msg = F("reader.openerror", { { "error", g_book.error } });
-				const float       wrap = g_displayW * 0.5f;
-				const ImVec2      ts = TextSize(g_fBody, S(17.0f), msg, wrap);
-				Text(dl, g_fBody, S(17.0f), center - ts * 0.5f, kText, msg, wrap);
-			} else if (!ready) {
+				const float       wrap = (g_areaB.x - g_areaA.x) * 0.7f;
+				const ImVec2      ts = TextSize(Medium(19.0f), U(19.0f), msg, wrap);
+				Text(dl, Medium(19.0f), U(19.0f), center - ts * 0.5f, hud::kText, msg, wrap);
+			} else if (!readyNow) {
 				const std::string msg = T("reader.loading");
-				const ImVec2      ts = TextSize(g_fBody, S(17.0f), msg);
-				Text(dl, g_fBody, S(17.0f), center - ts * 0.5f, kDim, msg);
+				const float       w = CapsWidth(21.0f, true, msg, 0.1f);
+				Caps(dl, 21.0f, true, center - ImVec2(w * 0.5f, LineH(21.0f) * 0.5f), hud::kTextMuted, msg, 0.1f);
+			}
+			if (!base.empty()) {
+				// the frame round the spread: the line colour, a shadow, a faint glow
+				ImVec2 lo = ToScreen(base.front().a), hi = ToScreen(base.back().b);
+				for (const auto& p : base) {
+					lo = ImVec2((std::min)(lo.x, ToScreen(p.a).x), (std::min)(lo.y, ToScreen(p.a).y));
+					hi = ImVec2((std::max)(hi.x, ToScreen(p.b).x), (std::max)(hi.y, ToScreen(p.b).y));
+				}
+				const float f = U(3.0f);
+				for (int i = 4; i >= 1; --i) {
+					const float o = U(6.0f) * i;
+					dl->AddRectFilled(lo - ImVec2(o, o - U(8.0f)), hi + ImVec2(o, o + U(8.0f)), IM_COL32(0, 0, 0, 22), o);
+				}
+				for (int i = 3; i >= 1; --i) {
+					const float o = f + U(4.0f) * i;
+					dl->AddRect(lo - ImVec2(o, o), hi + ImVec2(o, o), Accent(0.05f), U(2.0f), 0, U(4.0f));
+				}
+				dl->AddRectFilled(lo - ImVec2(f, f), hi + ImVec2(f, f), hud::kLine);
 			}
 			for (const auto& p : base) {
 				const ImVec2 a = ToScreen(p.a), b = ToScreen(p.b);
-				// a soft shadow
-				for (int i = 1; i <= 3; ++i) {
-					const float o = S(4.0f) * i;
-					dl->AddRectFilled(a - ImVec2(o, o), b + ImVec2(o, o), IM_COL32(0, 0, 0, 26), o);
-				}
-				const Tex* tex = nullptr;
+				const Tex*   tex = nullptr;
 				if (g_zoom > 1.15f) {
 					if (const auto it = g_full.find(p.page); it != g_full.end()) {
 						tex = &it->second;
@@ -1554,239 +2179,209 @@ namespace Reader
 				if (tex && tex->srv) {
 					dl->AddImage(reinterpret_cast<ImTextureID>(tex->srv), a, b);
 				} else {
-					dl->AddRectFilled(a, b, IM_COL32(28, 26, 34, 255));
+					dl->AddRectFilled(a, b, IM_COL32(24, 30, 22, 255));
 					const auto        err = g_pageErr.find(p.page);
-					const std::string msg = err != g_pageErr.end() ? F("reader.pageerror", { { "error", err->second } }) : std::string(T("reader.loading"));
-					const float       wrap = (std::max)(S(120.0f), (b.x - a.x) * 0.8f);
-					const ImVec2      ts = TextSize(g_fSmall, S(14.0f), msg, wrap);
-					Text(dl, g_fSmall, S(14.0f), (a + b) * 0.5f - ts * 0.5f, err != g_pageErr.end() ? IM_COL32(255, 150, 150, 255) : kDim, msg, wrap);
+					const bool        bad = err != g_pageErr.end();
+					const std::string msg = bad ? F("reader.pageerror", { { "error", err->second } }) : std::string(T("reader.loading"));
+					const float       wrap = (std::max)(U(120.0f), (b.x - a.x) * 0.8f);
+					const ImVec2      ts = TextSize(Medium(16.0f), U(16.0f), msg, wrap);
+					Text(dl, Medium(16.0f), U(16.0f), (a + b) * 0.5f - ts * 0.5f, bad ? IM_COL32(255, 160, 140, 255) : hud::kTextMuted, msg, wrap);
 				}
 			}
+			dl->PopClipRect();
 
-			// ---- top bar: title, page, buttons
-			const float ua = g_uiAlpha;
-			if (ua > 0.01f) {
-				dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(g_displayW, topH * 1.6f), Alpha(IM_COL32(0, 0, 0, 200), ua), Alpha(IM_COL32(0, 0, 0, 200), ua),
-					IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 0));
-				const float pad = S(20.0f);
-				const float by = (topH - S(30.0f)) * 0.5f;
-
-				// buttons, from the right
-				float               x = g_displayW - pad;
-				std::vector<std::pair<std::string, int>> buttons = { { T("reader.close"), 0 } };
-				if (g_fromLibrary) {
-					buttons.push_back({ T("reader.library"), 1 });
-				}
-				if (cfg.twoPages) {
-					buttons.push_back({ T("reader.shift"), 2 });
-				}
-				buttons.push_back({ T(cfg.rightToLeft ? "reader.rtl" : "reader.ltr"), 3 });
-				buttons.push_back({ T(cfg.twoPages ? "reader.twopages" : "reader.onepage"), 4 });
-				float leftmost = x;
-				for (const auto& [label, id] : buttons) {
-					const float w = TextSize(g_fBody, S(14.0f), label).x + S(22.0f);
-					x -= w;
-					leftmost = x;
-					if (Button(dl, ImVec2(x, by), label, ua, id == 2 && g_shift)) {
-						switch (id) {
-						case 0: CloseAll(); return;
-						case 1: BackOrClose(); return;
-						case 2: g_shift = !g_shift; break;
-						case 3:
-							cfg.rightToLeft = !cfg.rightToLeft;
-							SaveReaderToggles();
-							break;
-						case 4:
-							cfg.twoPages = !cfg.twoPages;
-							SaveReaderToggles();
-							break;
-						default: break;
-						}
-					}
-					x -= S(8.0f);
-				}
-				// title on the left, page in the middle
-				std::string page;
-				if (ready && !sp2.empty()) {
-					const auto& c = sp2[s2];
-					page = c.second >= 0 ? F("reader.pages", { { "first", std::to_string(c.first + 1) }, { "second", std::to_string(c.second + 1) }, { "pages", std::to_string(g_book.pageCount) } }) :
-					                       F("reader.page", { { "page", std::to_string(c.first + 1) }, { "pages", std::to_string(g_book.pageCount) } });
-				}
-				const ImVec2      pts = TextSize(g_fBody, S(15.0f), page);
-				const float       px = (std::min)(center.x - pts.x * 0.5f, leftmost - S(16.0f) - pts.x);
-				const std::string title = g_book.series + "  \xC2\xB7  " + F("library.vol", { { "number", std::format("{:02}", g_book.number) } });
-				const std::string shown = Fit(g_fTitle, S(19.0f), title, (std::max)(S(60.0f), px - pad - S(16.0f)));
-				Text(dl, g_fTitle, S(19.0f), ImVec2(pad, (topH - S(19.0f)) * 0.5f), Alpha(kText, ua), shown);
-				if (!page.empty()) {
-					Text(dl, g_fBody, S(15.0f), ImVec2(px, (topH - pts.y) * 0.5f), Alpha(kDim, ua), page);
-				}
-			}
-
-			// ---- bottom: progress bar you can drag along, and the hints
-			if (ready && g_book.pageCount > 1) {
-				const float  y0 = g_displayH - botH;
-				dl->AddRectFilledMultiColor(ImVec2(0, y0 - botH * 0.6f), ImVec2(g_displayW, g_displayH), IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 0),
-					Alpha(IM_COL32(0, 0, 0, 200), ua), Alpha(IM_COL32(0, 0, 0, 200), ua));
-				const float  bx0 = g_displayW * 0.18f, bx1 = g_displayW * 0.82f;
-				const float  by = y0 + S(20.0f);
-				const ImVec2 hitA(bx0 - S(10.0f), by - S(12.0f)), hitB(bx1 + S(10.0f), by + S(12.0f));
-				if (g_m.pressed && ua > 0.3f && Inside(g_m.pos, hitA, hitB)) {
-					g_scrubbing = true;
-					g_uiHit = true;
-				}
-				if (!g_m.down) {
-					g_scrubbing = false;
-				}
-				const auto toPage = [&](float a_x) {
-					float t = std::clamp((a_x - bx0) / (bx1 - bx0), 0.0f, 1.0f);
-					if (cfg.rightToLeft) {
-						t = 1.0f - t;  // right to left: the bar fills from the right, like the book
-					}
-					return static_cast<int>(std::lround(t * (g_book.pageCount - 1)));
-				};
-				if (g_scrubbing) {
-					GoTo(toPage(g_m.pos.x), false);
-				}
-				const float shownPage = static_cast<float>(g_page) / (g_book.pageCount - 1);
-				const float fx = cfg.rightToLeft ? bx1 - (bx1 - bx0) * shownPage : bx0 + (bx1 - bx0) * shownPage;
-				if (ua > 0.01f) {
-					dl->AddRectFilled(ImVec2(bx0, by - S(2.0f)), ImVec2(bx1, by + S(2.0f)), Alpha(IM_COL32(255, 255, 255, 46), ua), S(2.0f));
-					dl->AddRectFilled(ImVec2((std::min)(fx, cfg.rightToLeft ? bx1 : bx0), by - S(2.0f)), ImVec2((std::max)(fx, cfg.rightToLeft ? bx1 : bx0), by + S(2.0f)),
-						Alpha(kAccent, ua), S(2.0f));
-					dl->AddCircleFilled(ImVec2(fx, by), S(g_scrubbing ? 7.5f : 6.0f), Alpha(kAccent, ua));
-					const bool hoverBar = Inside(g_m.pos, hitA, hitB);
-					if (hoverBar || g_scrubbing) {
-						const std::string tip = std::to_string(toPage(g_m.pos.x) + 1);
-						const ImVec2      ts = TextSize(g_fSmall, S(13.0f), tip);
-						const ImVec2      tp(std::clamp(g_m.pos.x, bx0, bx1) - ts.x * 0.5f, by - S(28.0f));
-						dl->AddRectFilled(tp - ImVec2(S(6.0f), S(3.0f)), tp + ts + ImVec2(S(6.0f), S(3.0f)), Alpha(IM_COL32(20, 18, 26, 235), ua), S(4.0f));
-						Text(dl, g_fSmall, S(13.0f), tp, Alpha(kText, ua), tip);
-					}
-					if (cfg.showHints) {
-						const std::string hint = T("reader.hints");
-						const ImVec2      hs = TextSize(g_fSmall, S(13.0f), hint);
-						Text(dl, g_fSmall, S(13.0f), ImVec2(center.x - hs.x * 0.5f, by + S(14.0f)), Alpha(kFaint, ua), hint);
-					}
-				}
-			}
-
-			// ---- a short message ("Last page")
-			if (g_time - g_toastAt < 1.6f && !g_toast.empty()) {
-				const float  a = std::clamp((1.6f - (g_time - g_toastAt)) / 0.4f, 0.0f, 1.0f);
-				const ImVec2 ts = TextSize(g_fBody, S(16.0f), g_toast);
-				const ImVec2 p(center.x - ts.x * 0.5f, g_displayH - botH - S(56.0f));
-				dl->AddRectFilled(p - ImVec2(S(16.0f), S(9.0f)), p + ts + ImVec2(S(16.0f), S(9.0f)), Alpha(IM_COL32(20, 18, 26, 235), a), S(10.0f));
-				dl->AddRect(p - ImVec2(S(16.0f), S(9.0f)), p + ts + ImVec2(S(16.0f), S(9.0f)), Alpha(IM_COL32(255, 126, 182, 120), a), S(10.0f), 0, S(1.0f));
-				Text(dl, g_fBody, S(16.0f), p, Alpha(kText, a), g_toast);
+			// ---- on top: a short message, the quick settings
+			DrawToast(dl, ImVec2(center.x, g_areaB.y - U(18.0f)));
+			if (g_popupOpen) {
+				const float btn = U(44.0f);
+				DrawQuickSettings(dl, ImVec2(topB.x - U(24.0f) - btn - U(16.0f) + btn, topB.y), wcfg);
 			}
 		}
 
 		// ================================================================ the library
 		std::vector<std::string> g_thumbWanted;  // this frame: covers on screen without one yet
+		std::map<std::string, std::pair<fs::path, bool>> g_thumbSource;  // cover key -> where it comes from (true: a game texture)
+
+		std::string CoverKey(const Tile& a_t)
+		{
+			if (!a_t.cover.empty()) {
+				return "tex:" + ToUtf8(a_t.cover.wstring());
+			}
+			if (a_t.file >= 0 && a_t.file < static_cast<int>(g_lib.volumes.size())) {
+				return g_lib.volumes[a_t.file].id;
+			}
+			return {};
+		}
+
+		// What a click on a volume does
+		void OpenTile(const Row& a_r, const Tile& a_t)
+		{
+			const bool canRead = a_t.carried || !a_t.hasBook || Cfg().readUncarried;
+			if (!canRead) {
+				Toast(T("library.notfound"));
+				return;
+			}
+			if (a_t.file < 0 || a_t.file >= static_cast<int>(g_lib.volumes.size())) {
+				Toast(F("library.nofile.toast", { { "series", a_r.name } }));
+				spdlog::info("No file for {} vol. {}: put it in Data\\MangaReader\\{}\\", a_r.name, a_t.number, a_r.name);
+				return;
+			}
+			const mr::Volume copy = g_lib.volumes[a_t.file];
+			OpenVolume(copy, true, a_t.label);
+		}
+
+		void DrawCover(ImDrawList* a_dl, const Row& a_r, const Tile& a_t, ImVec2 a_a, ImVec2 a_b, bool a_faded)
+		{
+			// a shadow
+			for (int i = 3; i >= 1; --i) {
+				const float o = U(2.5f) * i;
+				a_dl->AddRectFilled(a_a - ImVec2(o * 0.5f, 0.0f) + ImVec2(0, U(4.0f)), a_b + ImVec2(o * 0.5f, o + U(4.0f)), IM_COL32(0, 0, 0, 30), o);
+			}
+			const std::string key = CoverKey(a_t);
+			const Tex*        tex = nullptr;
+			if (!key.empty()) {
+				if (const auto it = g_thumbs.find(key); it != g_thumbs.end() && it->second.srv) {
+					tex = &it->second;
+				} else if (!g_thumbErr.contains(key)) {
+					g_thumbWanted.push_back(key);
+					g_thumbSource[key] = { a_t.cover.empty() ? g_lib.volumes[a_t.file].path : a_t.cover, !a_t.cover.empty() };
+				}
+			}
+			const ImU32 tint = a_faded ? IM_COL32(120, 128, 116, 100) : IM_COL32(255, 255, 255, 255);
+			if (tex) {
+				// fill the 2:3 tile, cutting the cover's edges if it's another shape
+				const float  ta = static_cast<float>(tex->w) / (std::max)(1, tex->h);
+				const float  wa = (a_b.x - a_a.x) / (a_b.y - a_a.y);
+				ImVec2       uv0(0, 0), uv1(1, 1);
+				if (ta > wa) {
+					const float k = wa / ta;
+					uv0.x = (1.0f - k) * 0.5f;
+					uv1.x = 1.0f - uv0.x;
+				} else if (ta < wa) {
+					const float k = ta / wa;
+					uv0.y = (1.0f - k) * 0.5f;
+					uv1.y = 1.0f - uv0.y;
+				}
+				a_dl->AddRectFilled(a_a, a_b, IM_COL32(8, 10, 8, 255));
+				a_dl->AddImage(reinterpret_cast<ImTextureID>(tex->srv), a_a, a_b, uv0, uv1, tint);
+			} else {
+				// no picture: the series' name and the number
+				a_dl->AddRectFilled(a_a, a_b, a_faded ? IM_COL32(34, 40, 32, 150) : IM_COL32(38, 50, 34, 255));
+				const float  w = a_b.x - a_a.x;
+				const ImVec2 ha(a_a.x, a_a.y), hb(a_b.x, a_a.y + (a_b.y - a_a.y) * 0.28f);
+				a_dl->AddRectFilled(ha, hb, a_faded ? IM_COL32(200, 205, 196, 90) : IM_COL32(235, 238, 230, 235));
+				const std::string name = Upper(a_r.name);
+				const ImVec2      ns = TextSize(g_fBoldSmall, U(12.0f), name, w - U(10.0f));
+				a_dl->PushClipRect(ha, hb, true);
+				Text(a_dl, g_fBoldSmall, U(12.0f), ImVec2(ha.x + (w - (std::min)(ns.x, w - U(10.0f))) * 0.5f, (ha.y + hb.y - ns.y) * 0.5f), IM_COL32(26, 26, 26, a_faded ? 120 : 255), name, w - U(10.0f));
+				a_dl->PopClipRect();
+				const std::string num = a_t.label;
+				const ImVec2      us = TextSize(Bold(26.0f), U(26.0f), num);
+				Text(a_dl, Bold(26.0f), U(26.0f), ImVec2(a_b.x - U(6.0f) - us.x, a_b.y - U(4.0f) - us.y), IM_COL32(255, 255, 255, a_faded ? 110 : 235), num);
+			}
+		}
 
 		void DrawLibrary(float a_dt, const std::vector<Act>& a_acts, const Pad& a_pad)
 		{
-			if (g_entriesFrom != g_carriedVersion) {
-				BuildEntries();
+			if (g_rowsFrom != g_carriedVersion) {
+				BuildRows();
 			}
-			auto*        dl = ImGui::GetForegroundDrawList();
-			const ImVec2 center(g_displayW * 0.5f, g_displayH * 0.5f);
-			dl->AddRectFilled(ImVec2(0, 0), ImVec2(g_displayW, g_displayH), IM_COL32(6, 5, 9, static_cast<int>(cfg.backdropPct * 2.2f)));
+			auto& wcfg = Cfg().library;
+			auto* dl = ImGui::GetForegroundDrawList();
+			g_win = Place(wcfg);
+			ModalStart();
+			Backdrop(dl, wcfg);
 
-			const ImVec2 pa(g_displayW * 0.08f, g_displayH * 0.07f), pb(g_displayW * 0.92f, g_displayH * 0.93f);
-			dl->AddRectFilled(pa, pb, kPanel, S(14.0f));
-			dl->AddRect(pa, pb, IM_COL32(255, 126, 182, 50), S(14.0f), 0, S(1.0f));
+			const ImVec2 wa = g_win.a, wb = g_win.b;
+			const float  topH = U(62.0f), gapH = U(12.0f), footH = U(46.0f);
+			const ImVec2 topA = wa, topB(wb.x, wa.y + topH);
+			const ImVec2 pa(wa.x, topB.y + gapH), pb(wb.x, wb.y - footH - gapH);
 
-			// ---- header
-			const float pad = S(28.0f);
-			Text(dl, g_fBig, S(28.0f), pa + ImVec2(pad, S(22.0f)), kText, T("library.title"));
-			const float tw = TextSize(g_fBig, S(28.0f), T("library.title")).x;
-			int         withFile = 0;
-			for (const auto& e : g_entries) {
-				withFile += e.vol >= 0;
-			}
-			Text(dl, g_fBody, S(15.0f), pa + ImVec2(pad + tw + S(14.0f), S(32.0f)), kDim, F("library.count", { { "count", std::to_string(g_entries.size()) } }));
-
-			bool  close = false, refresh = false;
-			float bx = pb.x - pad;
-			const float by = pa.y + S(24.0f);
+			// ---- header: title, count, "show all series", refresh, close
+			Panel(dl, topA, topB, 14.0f);
+			bool close = false, refresh = false, toggle = false;
 			{
-				const std::string c = T("library.close");
-				bx -= TextSize(g_fBody, S(14.0f), c).x + S(22.0f);
-				close = Button(dl, ImVec2(bx, by), c, 1.0f);
-				bx -= S(8.0f);
-				const std::string r = T("library.refresh");
-				bx -= TextSize(g_fBody, S(14.0f), r).x + S(22.0f);
-				refresh = Button(dl, ImVec2(bx, by), r, 1.0f);
-				bx -= S(18.0f);
-				// "show every file" tick box
-				if (cfg.onlyCarried) {
-					const std::string label = T("library.showall");
-					const ImVec2      ls = TextSize(g_fBody, S(14.0f), label);
-					const float       box = S(16.0f);
-					const ImVec2      ba(bx - ls.x - box - S(8.0f), by + (S(30.0f) - box) * 0.5f);
-					const ImVec2      hitB(bx, by + S(30.0f));
-					const bool        hover = Inside(g_m.pos, ImVec2(ba.x, by), hitB);
-					dl->AddRect(ba, ba + ImVec2(box, box), hover ? kAccent : IM_COL32(255, 255, 255, 90), S(4.0f), 0, S(1.5f));
-					if (g_showAll) {
-						dl->AddRectFilled(ba + ImVec2(S(4.0f), S(4.0f)), ba + ImVec2(box - S(4.0f), box - S(4.0f)), kAccent, S(2.0f));
-					}
-					Text(dl, g_fBody, S(14.0f), ImVec2(ba.x + box + S(8.0f), by + (S(30.0f) - ls.y) * 0.5f), hover ? kText : kDim, label);
-					if (hover && g_m.pressed) {
-						g_uiHit = true;
-						g_showAll = !g_showAll;
-						BuildEntries();
-					}
-				}
+				const float cy = (topA.y + topB.y) * 0.5f;
+				const float cb = U(52.0f), rb = U(48.0f);
+				const ImVec2 closeA(topB.x - U(16.0f) - cb, cy - cb * 0.5f);
+				close = HitButton(dl, closeA, closeA + ImVec2(cb, cb), U(8.0f));
+				hud::Cross(dl, closeA + ImVec2(cb, cb) * 0.5f, U(36.0f), hud::kText, U(2.0f));
+				const ImVec2 refA(closeA.x - U(16.0f) - rb, cy - rb * 0.5f);
+				refresh = HitButton(dl, refA, refA + ImVec2(rb, rb), U(8.0f));
+				hud::Refresh(dl, refA + ImVec2(rb, rb) * 0.5f, U(26.0f), Accent(), U(1.9f));
+				Divider(dl, ImVec2(refA.x - U(16.0f), cy), 32.0f, 1.5f);
+				float             tickW = 0.0f;
+				const std::string tickLabel = T("library.showall");
+				Tick(nullptr, ImVec2(0, 0), 0.0f, tickLabel, false, &tickW);  // measure only (no list to draw in)
+				const float tickX = refA.x - U(32.0f) - tickW;
+				toggle = Tick(dl, ImVec2(tickX, topA.y), topH, tickLabel, g_showAll);
+
+				float       x = topA.x + U(26.0f);
+				const std::string sub = F("library.sub", { { "series", std::to_string(g_seriesCount) }, { "carried", std::to_string(g_carriedCount) } });
+				const float subW = CapsWidth(21.0f, true, sub, 0.08f);
+				const float tw = Caps(dl, 28.0f, true, ImVec2(x, cy - LineH(28.0f) * 0.5f), hud::kText, T("library.title"), 0.06f,
+					(std::max)(U(60.0f), tickX - x - U(68.0f) - subW));
+				x += tw + U(16.0f);
+				Dash(dl, ImVec2(x, cy - U(1.0f)));
+				x += U(34.0f);
+				Caps(dl, 21.0f, true, ImVec2(x, cy - LineH(21.0f) * 0.5f), hud::kTextMuted, sub, 0.08f, (std::max)(U(20.0f), tickX - U(24.0f) - x));
 			}
 			if (close) {
 				CloseAll();
 				return;
+			}
+			if (toggle) {
+				g_showAll = !g_showAll;
+				BuildRows();
 			}
 			if (refresh) {
 				Rescan();
 				GatherCarried();
 				ReleaseAll(g_thumbs);
 				g_thumbErr.clear();
-				BuildEntries();
+				g_rowsFrom = -1;
+				BuildRows();
+				Toast(T("library.refreshed"));
 			}
 
-			// ---- the grid
-			const ImVec2 ca(pa.x + pad, pa.y + S(82.0f)), cb(pb.x - pad, pb.y - S(46.0f));
-			const float  tileW = S(128.0f), coverH = tileW * 1.5f, tileH = coverH + S(46.0f), gap = S(18.0f);
-			const int    cols = (std::max)(1, static_cast<int>((cb.x - ca.x + gap) / (tileW + gap)));
+			// ---- the shelf: a row per series, covers in a grid
+			Panel(dl, pa, pb, 22.0f);
+			const ImVec2 ca(pa.x + U(34.0f), pa.y + U(22.0f)), cb(pb.x - U(34.0f), pb.y - U(4.0f));
+			const float  cw = cb.x - ca.x;
+			const float  gap = U(16.0f);
+			const int    cols = (std::max)(3, static_cast<int>((cw + gap) / (U(110.0f) + gap)));
+			const float  tileW = (cw - gap * (cols - 1)) / cols;
+			const float  coverH = tileW * 1.5f;
+			const float  labelH = U(7.0f) + LineH(18.0f);
+			const float  tileH = coverH + labelH;
+			const float  headH = LineH(24.0f) + U(8.0f) + U(14.0f);
 
 			struct TilePos
 			{
-				int    entry;
+				int    row, tile;
 				ImVec2 a;  // in content space (before scrolling)
 			};
-			std::vector<TilePos> tiles;
-			std::vector<std::pair<float, std::string>> headers;
+			std::vector<TilePos>                  tiles;
+			std::vector<std::pair<float, int>>    headers;
 			float y = 0.0f;
-			for (std::size_t i = 0; i < g_entries.size();) {
-				const auto& key = g_entries[i].seriesKey;
-				std::size_t j = i;
-				while (j < g_entries.size() && g_entries[j].seriesKey == key) {
-					++j;
-				}
-				headers.push_back({ y, g_entries[i].series });
-				y += S(34.0f);
-				for (std::size_t k = i; k < j; ++k) {
-					const int c = static_cast<int>(k - i) % cols;
-					if (c == 0 && k != i) {
+			for (int r = 0; r < static_cast<int>(g_rows.size()); ++r) {
+				headers.push_back({ y, r });
+				y += headH;
+				const auto& row = g_rows[r];
+				for (int t = 0; t < static_cast<int>(row.tiles.size()); ++t) {
+					const int c = t % cols;
+					if (c == 0 && t != 0) {
 						y += tileH + gap;
 					}
-					tiles.push_back({ static_cast<int>(k), ImVec2(c * (tileW + gap), y) });
+					tiles.push_back({ r, t, ImVec2(c * (tileW + gap), y) });
 				}
-				y += tileH + gap * 1.6f;
-				i = j;
+				y += (row.tiles.empty() ? 0.0f : tileH) + U(22.0f);
 			}
 			const float contentH = y;
 			const float viewH = cb.y - ca.y;
 
 			// keyboard / controller: move a selection around the grid
-			int sel = g_libSel;
+			int        sel = g_libSel;
 			const auto move = [&](int a_d) {
 				if (tiles.empty()) {
 					return;
@@ -1857,174 +2452,191 @@ namespace Reader
 				if (a_pad.pressed & XINPUT_GAMEPAD_A) {
 					confirm = true;
 				}
+				if (a_pad.pressed & XINPUT_GAMEPAD_Y) {
+					g_showAll = !g_showAll;
+					BuildRows();
+					return;
+				}
 				if (a_pad.pressed & (XINPUT_GAMEPAD_B | XINPUT_GAMEPAD_BACK)) {
 					CloseAll();
 					return;
 				}
-				g_libScrollTarget -= a_pad.ry * S(1200.0f) * a_dt;
+				g_libScrollTarget -= a_pad.ry * U(1000.0f) * a_dt;
 			}
 			if (g_m.moving) {
 				g_libSelVisible = false;  // the mouse is in charge again
+			}
+			if (sel >= static_cast<int>(tiles.size())) {
+				sel = static_cast<int>(tiles.size()) - 1;
 			}
 			if (sel != g_libSel && sel >= 0) {
 				g_libSel = sel;
 				// keep it in view
 				const float ty = tiles[sel].a.y;
-				if (ty < g_libScrollTarget) {
-					g_libScrollTarget = ty - S(34.0f);
+				if (ty - headH < g_libScrollTarget) {
+					g_libScrollTarget = ty - headH;
 				} else if (ty + tileH > g_libScrollTarget + viewH) {
 					g_libScrollTarget = ty + tileH - viewH + gap;
 				}
 			}
+			MoveWindow(wcfg, topA, topB);
 
 			// scrolling (wheel, smooth)
-			if (g_m.wheel != 0.0f) {
-				g_libScrollTarget -= g_m.wheel * S(120.0f);
+			if (g_m.wheel != 0.0f && Inside(g_m.pos, pa, pb)) {
+				g_libScrollTarget -= g_m.wheel * U(120.0f);
 			}
-			g_libScrollTarget = std::clamp(g_libScrollTarget, 0.0f, (std::max)(0.0f, contentH - viewH));
+			g_libScrollTarget = std::clamp(g_libScrollTarget, 0.0f, (std::max)(0.0f, contentH - viewH + U(30.0f)));
 			g_libScroll += (g_libScrollTarget - g_libScroll) * (1.0f - std::exp(-a_dt * 16.0f));
 
-			dl->PushClipRect(ca, cb, true);
+			dl->PushClipRect(ImVec2(pa.x + U(2.0f), pa.y + U(2.0f)), ImVec2(pb.x - U(2.0f), pb.y - U(2.0f)), true);
 			g_thumbWanted.clear();
-			for (const auto& [hy, name] : headers) {
+			if (g_rows.empty()) {
+				// nothing to show: say why, and where the files go
+				const bool        noFiles = g_lib.volumes.empty();
+				const std::string msg = T(noFiles ? "library.empty.files" : "library.empty.carry");
+				const float       wrap = cw * 0.8f;
+				const ImVec2      ms = TextSize(Medium(19.0f), U(19.0f), msg, wrap);
+				const ImVec2      mc((pa.x + pb.x) * 0.5f, (pa.y + pb.y) * 0.5f);
+				Text(dl, Medium(19.0f), U(19.0f), ImVec2(mc.x - ms.x * 0.5f, mc.y - ms.y), hud::kText, msg, wrap);
+				if (noFiles) {
+					const std::string ex = T("library.example");
+					const ImVec2      es = TextSize(Medium(17.0f), U(17.0f), ex);
+					Text(dl, Medium(17.0f), U(17.0f), ImVec2(mc.x - es.x * 0.5f, mc.y + U(14.0f)), Accent(), ex);
+				}
+			}
+			for (const auto& [hy, r] : headers) {
 				const float sy = ca.y + hy - g_libScroll;
-				if (sy > cb.y || sy + S(30.0f) < ca.y) {
+				if (sy > cb.y || sy + headH < pa.y) {
 					continue;
 				}
-				Text(dl, g_fTitle, S(19.0f), ImVec2(ca.x, sy), kText, Fit(g_fTitle, S(19.0f), name, cb.x - ca.x));
-				dl->AddLine(ImVec2(ca.x, sy + S(27.0f)), ImVec2(cb.x, sy + S(27.0f)), IM_COL32(255, 255, 255, 18), S(1.0f));
+				const auto&       row = g_rows[r];
+				const std::string count = row.hasBooks ? F("library.series.count", { { "carried", std::to_string(row.carried) }, { "total", std::to_string(row.total) } }) :
+				                                         F("library.series.files", { { "count", std::to_string(row.total) } });
+				const float countW = CapsWidth(18.0f, true, count, 0.08f);
+				const float nw = Caps(dl, 24.0f, true, ImVec2(ca.x, sy), hud::kText, row.name, 0.06f, cw - countW - U(14.0f));
+				Caps(dl, 18.0f, true, ImVec2(ca.x + nw + U(14.0f), sy + LineH(24.0f) - LineH(18.0f) - U(1.0f)), hud::kTextMuted, count, 0.08f);
+				const float ly = sy + LineH(24.0f) + U(8.0f);
+				dl->AddRectFilled(ImVec2(ca.x, ly - U(0.75f)), ImVec2(cb.x, ly + U(0.75f)), hud::kLineSoft);
 			}
 			int hovered = -1;
 			for (int t = 0; t < static_cast<int>(tiles.size()); ++t) {
-				const auto&  e = g_entries[tiles[t].entry];
+				const auto&  row = g_rows[tiles[t].row];
+				const auto&  tile = row.tiles[tiles[t].tile];
 				const ImVec2 a = ca + tiles[t].a - ImVec2(0.0f, g_libScroll);
-				const ImVec2 b = a + ImVec2(tileW, tileH);
-				if (b.y < ca.y || a.y > cb.y) {
+				const ImVec2 b = a + ImVec2(tileW, coverH);
+				if (a.y > pb.y || a.y + tileH < pa.y) {
 					continue;
 				}
-				const bool hover = Inside(g_m.pos, a, b) && Inside(g_m.pos, ca, cb) && !g_libSelVisible;
+				const bool faded = tile.hasBook && !tile.carried;
+				const bool hover = !g_modalHit && !g_moving && Inside(g_m.pos, a, a + ImVec2(tileW, tileH)) && Inside(g_m.pos, pa, pb);
 				const bool selected = g_libSelVisible && t == g_libSel;
 				if (hover) {
 					hovered = t;
 				}
-				const bool   hasFile = e.vol >= 0;
-				const ImVec2 coverA = a, coverB = a + ImVec2(tileW, coverH);
-				const float  lift = (hover || selected) ? S(3.0f) : 0.0f;
-				const ImVec2 la = coverA - ImVec2(0, lift), lb = coverB - ImVec2(0, lift);
-				dl->AddRectFilled(la + ImVec2(S(3.0f), S(5.0f)), lb + ImVec2(S(3.0f), S(5.0f)), IM_COL32(0, 0, 0, 90), S(6.0f));
-				dl->AddRectFilled(la, lb, (hover || selected) ? kCardHover : kCard, S(6.0f));
-				std::string id = hasFile ? g_lib.volumes[e.vol].id : std::string();
+				const float lift = (hover || selected) ? U(3.0f) : 0.0f;
+				const ImVec2 la = a - ImVec2(0, lift), lb = b - ImVec2(0, lift);
+				DrawCover(dl, row, tile, la, lb, faded);
+
+				// what you've read of it
+				const bool hasFile = tile.file >= 0 && tile.file < static_cast<int>(g_lib.volumes.size());
+				std::string note;
 				if (hasFile) {
-					if (const auto it = g_thumbs.find(id); it != g_thumbs.end() && it->second.srv) {
-						// cover, cropped to the tile's shape
-						const float ta = static_cast<float>(it->second.w) / (std::max)(1, it->second.h);
-						const float tile = tileW / coverH;
-						ImVec2      uv0(0, 0), uv1(1, 1);
-						if (ta > tile) {  // wider: crop the sides (keep the right half for a wide cover: the front of a right-to-left book)
-							const float keep = tile / ta;
-							uv0.x = 1.0f - keep;
-						} else {
-							const float keep = ta / tile;
-							uv0.y = (1.0f - keep) * 0.5f;
-							uv1.y = uv0.y + keep;
-						}
-						dl->AddImageRounded(reinterpret_cast<ImTextureID>(it->second.srv), la, lb, uv0, uv1, IM_COL32_WHITE, S(6.0f));
-					} else {
-						if (!g_thumbErr.contains(id)) {
-							g_thumbWanted.push_back(id);
-						}
-						const std::string n = std::format("{:02}", e.number);
-						const ImVec2      ns = TextSize(g_fBig, S(28.0f), n);
-						Text(dl, g_fBig, S(28.0f), (la + lb) * 0.5f - ns * 0.5f, kFaint, n);
+					const auto& id = g_lib.volumes[tile.file].id;
+					const int   pages = g_progress.PageCount(id);
+					const int   page = g_progress.Get(id);
+					if (g_progress.Finished(id)) {
+						const std::string tag = T("library.read");
+						const float       w = CapsWidth(13.0f, true, tag, 0.08f);
+						const ImVec2      ta(la.x + U(6.0f), lb.y - U(8.0f) - LineH(13.0f));
+						dl->AddRectFilled(ta - ImVec2(0, U(1.0f)), ta + ImVec2(w + U(14.0f), LineH(13.0f) + U(1.0f)), Accent(faded ? 0.5f : 1.0f));
+						Caps(dl, 13.0f, true, ta + ImVec2(U(7.0f), 0), IM_COL32(11, 26, 6, 255), tag, 0.08f);
+						note = T("library.done");
+					} else if (pages > 1 && page > 0) {
+						const float  pct = static_cast<float>(page + 1) / pages;
+						const ImVec2 ba(la.x + U(6.0f), lb.y - U(11.0f)), bb(lb.x - U(6.0f), lb.y - U(6.0f));
+						dl->AddRectFilled(ba, bb, IM_COL32(0, 0, 0, 166));
+						dl->AddRectFilled(ba, ImVec2(ba.x + (bb.x - ba.x) * pct, bb.y), Accent(faded ? 0.5f : 1.0f));
+						note = F("library.pct", { { "pct", std::to_string(static_cast<int>(pct * 100.0f)) } });
 					}
-				} else {
-					const std::string n = std::format("{:02}", e.number);
-					const ImVec2      ns = TextSize(g_fBig, S(28.0f), n);
-					Text(dl, g_fBig, S(28.0f), (la + lb) * 0.5f - ns * 0.5f - ImVec2(0, S(10.0f)), IM_COL32(90, 84, 100, 255), n);
-					const std::string nf = T("library.nofile");
-					const ImVec2      fs2 = TextSize(g_fSmall, S(13.0f), nf);
-					Text(dl, g_fSmall, S(13.0f), (la + lb) * 0.5f - fs2 * 0.5f + ImVec2(0, S(20.0f)), kFaint, nf);
+				} else if (tile.carried) {
+					const std::string tag = T("library.nofile");
+					const float       w = CapsWidth(12.0f, true, tag, 0.08f);
+					const ImVec2      ta(la.x + U(6.0f), lb.y - U(8.0f) - LineH(12.0f));
+					dl->AddRectFilled(ta - ImVec2(0, U(1.0f)), ta + ImVec2(w + U(12.0f), LineH(12.0f) + U(1.0f)), IM_COL32(8, 12, 8, 225));
+					dl->AddRect(ta - ImVec2(0, U(1.0f)), ta + ImVec2(w + U(12.0f), LineH(12.0f) + U(1.0f)), Accent(), 0.0f, 0, U(1.0f));
+					Caps(dl, 12.0f, true, ta + ImVec2(U(6.0f), 0), Accent(), tag, 0.08f);
 				}
 				if (hover || selected) {
-					dl->AddRect(la, lb, kAccent, S(6.0f), 0, S(2.0f));
+					dl->AddRect(la - ImVec2(U(2.0f), U(2.0f)), lb + ImVec2(U(2.0f), U(2.0f)), Accent(selected ? 1.0f : 0.8f), 0.0f, 0, U(2.0f));
 				}
-				// progress
-				if (hasFile) {
-					const int  pages = g_progress.PageCount(id);
-					const bool done = g_progress.Finished(id);
-					if (pages > 1 && (g_progress.Get(id) > 0 || done)) {
-						const float f = done ? 1.0f : std::clamp(static_cast<float>(g_progress.Get(id) + 1) / pages, 0.0f, 1.0f);
-						dl->AddRectFilled(ImVec2(la.x + S(6.0f), lb.y - S(9.0f)), ImVec2(lb.x - S(6.0f), lb.y - S(5.0f)), IM_COL32(0, 0, 0, 150), S(2.0f));
-						dl->AddRectFilled(ImVec2(la.x + S(6.0f), lb.y - S(9.0f)), ImVec2(la.x + S(6.0f) + (tileW - S(12.0f)) * f, lb.y - S(5.0f)), kAccent, S(2.0f));
-					}
-					if (done) {
-						const std::string r = T("library.finished");
-						const ImVec2      rs = TextSize(g_fSmall, S(12.0f), r);
-						const ImVec2      rp(lb.x - rs.x - S(12.0f), la.y + S(8.0f));
-						dl->AddRectFilled(rp - ImVec2(S(5.0f), S(2.0f)), rp + rs + ImVec2(S(5.0f), S(2.0f)), kAccent, S(4.0f));
-						Text(dl, g_fSmall, S(12.0f), rp, IM_COL32(30, 10, 22, 255), r);
-					}
-				}
-				// label
-				const std::string vol = F("library.vol", { { "number", std::format("{:02}", e.number) } });
-				Text(dl, g_fBody, S(14.0f), ImVec2(a.x, coverB.y + S(8.0f)), hasFile ? kText : kFaint, vol);
-				if (hasFile) {
-					const int pages = g_progress.PageCount(id);
-					if (pages > 0 && !g_progress.Finished(id) && g_progress.Get(id) > 0) {
-						Text(dl, g_fSmall, S(12.0f), ImVec2(a.x, coverB.y + S(26.0f)), kFaint,
-							F("library.progress", { { "page", std::to_string(g_progress.Get(id) + 1) }, { "pages", std::to_string(pages) } }));
-					}
+				// the label under it
+				const float noteW = note.empty() ? 0.0f : CapsWidth(14.0f, true, note, 0.04f);
+				const float ly = b.y + U(7.0f);
+				Caps(dl, 18.0f, true, ImVec2(a.x, ly), faded ? hud::kTextFaint : hud::kText, F("library.vol", { { "number", tile.label } }), 0.06f,
+					tileW - noteW - U(4.0f));
+				if (!note.empty()) {
+					Caps(dl, 14.0f, true, ImVec2(b.x - noteW, ly + LineH(18.0f) - LineH(14.0f) - U(1.0f)), hud::kTextMuted, note, 0.04f);
 				}
 			}
 			dl->PopClipRect();
+			// the shelf fades out at the bottom
+			dl->AddRectFilledMultiColor(ImVec2(pa.x + U(2.0f), pb.y - U(40.0f)), ImVec2(pb.x - U(2.0f), pb.y - U(2.0f)), IM_COL32(10, 15, 10, 0), IM_COL32(10, 15, 10, 0),
+				IM_COL32(10, 15, 10, 240), IM_COL32(10, 15, 10, 240));
 
-			// empty
-			if (g_entries.empty()) {
-				const bool        noFiles = g_lib.volumes.empty();
-				const std::string msg = T(noFiles || g_showAll || !cfg.onlyCarried ? "library.empty.files" : "library.empty.carry");
-				const float       wrap = (cb.x - ca.x) * 0.7f;
-				const ImVec2      ms = TextSize(g_fBody, S(16.0f), msg, wrap);
-				const ImVec2      mp((ca.x + cb.x) * 0.5f - ms.x * 0.5f, (ca.y + cb.y) * 0.5f - ms.y);
-				Text(dl, g_fBody, S(16.0f), mp, kDim, msg, wrap);
-				if (noFiles || g_showAll || !cfg.onlyCarried) {
-					const std::string ex = T("library.example");
-					const ImVec2      es = TextSize(g_fBody, S(15.0f), ex);
-					Text(dl, g_fBody, S(15.0f), ImVec2((ca.x + cb.x) * 0.5f - es.x * 0.5f, mp.y + ms.y + S(16.0f)), kAccent, ex);
-				}
-			}
-
-			// footer hint / tooltip for a volume with no file
-			const int tip = hovered >= 0 ? hovered : (g_libSelVisible ? g_libSel : -1);
-			if (tip >= 0 && tip < static_cast<int>(tiles.size()) && g_entries[tiles[tip].entry].vol < 0) {
-				const auto&       e = g_entries[tiles[tip].entry];
-				const std::string folder = "Data\\MangaReader\\" + e.bookSeries + "\\";
-				const std::string t = F("library.nofile.tip", { { "folder", folder } });
-				Text(dl, g_fSmall, S(13.0f), ImVec2(ca.x, pb.y - S(34.0f)), kAccent, t);
-			} else {
-				Text(dl, g_fSmall, S(13.0f), ImVec2(ca.x, pb.y - S(32.0f)), kFaint, T("library.hint"));
-			}
-
-			// open
-			int open = -1;
+			// ---- clicks
 			if (hovered >= 0 && g_m.pressed && !g_uiHit) {
-				open = hovered;
+				g_uiHit = true;
+				OpenTile(g_rows[tiles[hovered].row], g_rows[tiles[hovered].row].tiles[tiles[hovered].tile]);
+			} else if (confirm && g_libSel >= 0 && g_libSel < static_cast<int>(tiles.size())) {
+				OpenTile(g_rows[tiles[g_libSel].row], g_rows[tiles[g_libSel].row].tiles[tiles[g_libSel].tile]);
 			}
-			if (confirm && g_libSel >= 0 && g_libSel < static_cast<int>(tiles.size())) {
-				open = g_libSel;
-			}
-			if (open >= 0) {
-				const auto& e = g_entries[tiles[open].entry];
-				if (e.vol >= 0) {
-					const mr::Volume v = g_lib.volumes[e.vol];
-					OpenVolume(v, true);
-				}
-			}
-			if (g_m.rightPressed) {
+			if (g_m.rightPressed && g_screen == Screen::Library) {
 				CloseAll();
+				return;
+			}
+
+			// ---- footer: what to do, and what the marks mean
+			if (g_screen == Screen::Library) {
+				const float fy = wb.y - footH;
+				const float cy = fy + footH * 0.5f;
+				const float px = 18.0f;
+				float       rx = wb.x - U(10.0f);
+				struct Legend
+				{
+					int         kind;
+					std::string text;
+				};
+				const Legend legend[] = { { 3, T("library.legend.notfound") }, { 2, T("library.legend.nofile") }, { 1, T("library.legend.finished") }, { 0, T("library.legend.reading") } };
+				for (const auto& l : legend) {
+					const float tw = CapsWidth(px, true, l.text, 0.1f);
+					rx -= tw;
+					Caps(dl, px, true, ImVec2(rx, cy - LineH(px) * 0.5f), hud::kTextMuted, l.text, 0.1f);
+					rx -= U(8.0f);
+					if (l.kind == 0) {
+						rx -= U(16.0f);
+						dl->AddRectFilled(ImVec2(rx, cy - U(2.5f)), ImVec2(rx + U(16.0f), cy + U(2.5f)), Accent());
+					} else if (l.kind == 3) {
+						rx -= U(14.0f);
+						dl->AddRectFilled(ImVec2(rx, cy - U(10.0f)), ImVec2(rx + U(14.0f), cy + U(10.0f)), IM_COL32(107, 127, 98, 102));
+					} else {
+						const std::string tag = T(l.kind == 1 ? "library.read" : "library.nofile");
+						const float       w = CapsWidth(12.0f, true, tag, 0.08f) + U(10.0f);
+						rx -= w;
+						const ImVec2 ta(rx, cy - LineH(12.0f) * 0.5f - U(1.0f)), tb(rx + w, cy + LineH(12.0f) * 0.5f + U(1.0f));
+						if (l.kind == 1) {
+							dl->AddRectFilled(ta, tb, Accent());
+						} else {
+							dl->AddRect(ta, tb, Accent(), 0.0f, 0, U(1.0f));
+						}
+						Caps(dl, 12.0f, true, ImVec2(rx + U(5.0f), cy - LineH(12.0f) * 0.5f), l.kind == 1 ? IM_COL32(11, 26, 6, 255) : Accent(), tag, 0.08f);
+					}
+					rx -= U(22.0f);
+				}
+				Caps(dl, px, true, ImVec2(wa.x + U(10.0f), cy - LineH(px) * 0.5f), hud::kTextMuted, T("library.hint"), 0.1f, (std::max)(U(40.0f), rx - wa.x - U(20.0f)));
+				DrawToast(dl, ImVec2((pa.x + pb.x) * 0.5f, pb.y - U(22.0f)));
 			}
 		}
 
-		// ================================================================ loader: what to ask for, and what came back
 		void TakeResults()
 		{
 			Loader::Result r;
@@ -2107,10 +2719,12 @@ namespace Reader
 			return std::ranges::any_of(g_ready, [&](const Loader::Result& r) { return r.request.Same(a_r); });
 		}
 
+
 		void AskLoader()
 		{
 			std::vector<Loader::Request> want;
-			const int                    fitW = static_cast<int>(g_displayW), fitH = static_cast<int>(g_displayH);
+			// pages are made to fit the page area at its biggest (the window at full size)
+			const int fitW = static_cast<int>(g_displayW), fitH = static_cast<int>(g_displayH);
 			if (g_screen == Screen::Reading && !g_book.id.empty() && g_book.error.empty()) {
 				Loader::Request base;
 				base.volume = g_book.id;
@@ -2190,7 +2804,7 @@ namespace Reader
 						}
 					}
 					for (auto it = g_full.begin(); it != g_full.end();) {
-						const bool onScreen = it->first == sp[s].first || it->first == sp[s].second;
+						const bool onScreen = !sp.empty() && (it->first == sp[s].first || it->first == sp[s].second);
 						if (!onScreen) {
 							Release(it->second);
 							it = g_full.erase(it);
@@ -2200,17 +2814,23 @@ namespace Reader
 					}
 				}
 			} else if (g_screen == Screen::Library) {
-				for (const auto& id : g_thumbWanted) {
-					const auto* v = g_lib.FindById(id);
-					if (!v) {
+				// covers: made for the biggest the tiles get (a full-size window, text at its smallest)
+				const int coverW = static_cast<int>((std::min)(512.0f, g_displayH * 0.28f)), coverH = coverW * 3 / 2;
+				for (const auto& key : g_thumbWanted) {
+					const auto src = g_thumbSource.find(key);
+					if (src == g_thumbSource.end()) {
 						continue;
 					}
 					Loader::Request r;
 					r.kind = Loader::Kind::Thumb;
-					r.volume = id;
-					r.path = v->path;
-					r.maxW = static_cast<int>(S(256.0f));
-					r.maxH = static_cast<int>(S(384.0f));
+					r.volume = key;
+					r.path = src->second.first;
+					r.picture = src->second.second;
+					if (r.picture) {
+						std::copy(std::begin(kCoverCrop), std::end(kCoverCrop), std::begin(r.crop));
+					}
+					r.maxW = coverW;
+					r.maxH = coverH;
 					if (!InReady(r)) {
 						want.push_back(std::move(r));
 					}
@@ -2247,7 +2867,7 @@ namespace Reader
 				return;
 			}
 			const mr::Volume copy = *v;
-			OpenVolume(copy, false);
+			OpenVolume(copy, false, req->label);
 			// the game's own book screen (if it opened one for a book with no text): away
 			if (auto* t = F4SE::GetTaskInterface()) {
 				t->AddTask([]() {
@@ -2262,53 +2882,61 @@ namespace Reader
 				});
 			}
 		}
+
+		int           g_settingsSeen = -1;
+
+		// Settings changed (the menu framework's page, the quick settings, a toggle): what follows from them
+		void ApplySettings()
+		{
+			const int v = Settings::Version();
+			if (v == g_settingsSeen) {
+				return;
+			}
+			g_settingsSeen = v;
+			const auto& c = Cfg();
+			g_libraryDik = VirtualKeyToDIK(c.libraryVk);
+			g_openFromPipBoy = c.openFromPipBoy;
+			g_rowsFrom = -1;  // "show volumes not found yet" may have changed
+		}
 	}
 
 	// ==================================================================== public
 	void LoadSettings()
 	{
+		Settings::Load();
+		const auto& c = Settings::Get();
+		g_dbg.hookPresent = c.hookPresent;
+		g_dbg.blockInput = c.blockInput;
+		g_dbg.logInput = c.logInput;
+		g_dbg.lowLevelHooks = c.lowLevelHooks;
+		g_libraryDik = VirtualKeyToDIK(c.libraryVk);
+		g_openFromPipBoy = c.openFromPipBoy;
 		std::error_code ec;
-		g_iniPath = ToUtf8(fs::absolute(fs::path(L"Data\\F4SE\\Plugins\\MangaReader.ini"), ec).wstring());
-		cfg.libraryVk = ReadInt("General", "iLibraryKey", VK_HOME, 0, 255);
-		cfg.openFromPipBoy = ReadBool("General", "bOpenFromPipBoy", true);
-		cfg.onlyCarried = ReadBool("General", "bOnlyCarried", true);
-		cfg.allowInCombat = ReadBool("General", "bAllowInCombat", false);
-		cfg.controller = ReadBool("General", "bController", true);
-		cfg.mouseSpeed = ReadFloat("General", "fMouseSpeed", 1.0f, 0.1f, 10.0f);
-		{
-			char buf[32]{};
-			::GetPrivateProfileStringA("General", "sLanguage", "", buf, sizeof buf, g_iniPath.c_str());
-			cfg.language = buf;
-		}
-		cfg.twoPages = ReadBool("Reader", "bTwoPages", true);
-		cfg.rightToLeft = ReadBool("Reader", "bRightToLeft", true);
-		cfg.backdropPct = ReadInt("Reader", "iBackdropOpacity", 92, 0, 100);
-		cfg.showHints = ReadBool("Reader", "bShowHints", true);
-		cfg.resetZoomOnTurn = ReadBool("Reader", "bResetZoomOnTurn", true);
-		cfg.uiScale = ReadFloat("Reader", "fUIScale", 1.0f, 0.6f, 2.0f);
-		dbg.hookPresent = ReadBool("Debug", "bHookPresent", true);
-		dbg.blockInput = ReadBool("Debug", "bBlockInput", true);
-		dbg.logInput = ReadBool("Debug", "bLogInput", false);
-		dbg.lowLevelHooks = ReadBool("Debug", "bLowLevelHooks", true);
-		g_libraryDik = VirtualKeyToDIK(cfg.libraryVk);
-		spdlog::info("INI: {} ({})", g_iniPath, fs::exists(fs::path(FromUtf8(g_iniPath)), ec) ? "found" : "NOT FOUND - using defaults");
-		spdlog::info("Library key: {} ({}), open from the Pip-Boy: {}, two pages: {}, right to left: {}", KeyName(cfg.libraryVk), cfg.libraryVk, cfg.openFromPipBoy,
-			cfg.twoPages, cfg.rightToLeft);
+		spdlog::info("INI: {} ({})", Settings::IniPath(), fs::exists(fs::path(FromUtf8(Settings::IniPath())), ec) ? "found" : "NOT FOUND - using defaults");
+		spdlog::info("Library key: {} ({}), open from the Pip-Boy: {}, two pages: {}, right to left: {}, reader window {}% (text {}%), library window {}% (text {}%)",
+			KeyName(c.libraryVk), c.libraryVk, c.openFromPipBoy, c.twoPages, c.rightToLeft, c.reader.sizePct, c.reader.textPct, c.library.sizePct, c.library.textPct);
 	}
 
-	const DebugSwitches& GetDebugSwitches() { return dbg; }
+	const DebugSwitches& GetDebugSwitches() { return g_dbg; }
 
 	bool InstallInput()
 	{
-		return Input::Install(&OnInputEvent, dbg.lowLevelHooks);
+		return Input::Install(&OnInputEvent, g_dbg.lowLevelHooks);
 	}
 
 	void OnDataLoaded()
 	{
-		mr::lang::Load(cfg.language);
+		mr::lang::Load(Settings::Get().language);
 		g_progress.Load(kProgressFile);
 		Loader::Start();
 		Rescan();
+		Settings::RegisterMenu();
+
+		Fenced(g_collectionBroken, []() {
+			BuildCollectionRaw();
+			g_collectionReady = true;
+			return true;
+		}, "Collection");
 
 		const bool equip = Fenced(g_equipBroken, []() {
 			auto* src = RE::TESEquipEvent::GetEventSource();
@@ -2376,6 +3004,7 @@ namespace Reader
 			return;
 		}
 
+		ApplySettings();
 		PollKeys();
 		const auto now = std::chrono::steady_clock::now();
 		float      dt = g_lastFrame.time_since_epoch().count() ? std::chrono::duration<float>(now - g_lastFrame).count() : 1.0f / 60.0f;
@@ -2388,8 +3017,7 @@ namespace Reader
 		HandleOpenRequest();
 		{
 			// the library key with nothing open
-			std::vector<InputMsg> keep;
-			bool                  openLib = false;
+			bool openLib = false;
 			{
 				std::lock_guard lk(g_inputMtx);
 				if (g_screen == Screen::Closed) {
@@ -2402,7 +3030,7 @@ namespace Reader
 				}
 			}
 			if (openLib && g_gameLoaded && !menusBlock) {
-				if (!cfg.allowInCombat && PlayerInCombat()) {
+				if (!Cfg().allowInCombat && PlayerInCombat()) {
 					Notify(T("hud.combat"));
 				} else {
 					OpenLibrary();
@@ -2413,7 +3041,7 @@ namespace Reader
 		if (g_screen != Screen::Closed) {
 			if (menusBlock || !g_gameLoaded) {
 				CloseAll();
-			} else if (!cfg.allowInCombat && PlayerInCombat()) {
+			} else if (!Cfg().allowInCombat && PlayerInCombat()) {
 				static float lastCheck = 0.0f;
 				if (g_time - lastCheck > 0.5f) {
 					lastCheck = g_time;
@@ -2433,6 +3061,8 @@ namespace Reader
 			if (!g_fit.empty() || !g_thumbs.empty() || !g_ready.empty()) {
 				CloseAll();
 			}
+			g_popupOpen = false;
+			g_moving = false;
 			// leave results waiting for nothing behind
 			Loader::Result drop;
 			while (Loader::Take(drop)) {
@@ -2460,13 +3090,15 @@ namespace Reader
 				return;
 			}
 			g_imguiReady = true;
-		} else if (sizeChanged) {
-			g_pendingFonts = true;
-			ReleaseAll(g_fit);  // made for the old screen size
-		}
-		if (g_pendingFonts) {
-			g_pendingFonts = false;
-			ApplyFonts();
+		} else {
+			if (sizeChanged) {
+				ReleaseAll(g_fit);  // made for the old screen size
+			}
+			// text size changed (or the screen): fonts made for the new size, once the slider is let go
+			const float want = WantedFontUnit();
+			if (g_sliderHeld < 0 && std::fabs(want - g_fontBuiltFor) > g_fontBuiltFor * 0.03f) {
+				ApplyFonts();
+			}
 		}
 
 		TakeResults();

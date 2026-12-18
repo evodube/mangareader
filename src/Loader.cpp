@@ -32,6 +32,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <deque>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -110,6 +111,21 @@ namespace Loader
 				}
 			case Kind::Thumb:
 				{
+					if (a_r.picture) {  // a cover texture (Manga Collector's): read, cut out, shrink
+						std::ifstream in(a_r.path, std::ios::binary | std::ios::ate);
+						const auto    size = in ? static_cast<std::size_t>(in.tellg()) : 0;
+						if (!in || size == 0 || size > 64ull * 1024 * 1024) {
+							a_out.error = "the cover texture can't be read";
+							return;
+						}
+						bytes.resize(size);
+						in.seekg(0);
+						in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size));
+						a_out.ok = Decode::Pixels(bytes.data(), bytes.size(), a_r.maxW, a_r.maxH, a_out.image, a_out.error, a_r.crop);
+						a_out.w = a_out.image.fullW;
+						a_out.h = a_out.image.fullH;
+						return;
+					}
 					// its own archive: the one being read stays open
 					auto a = mr::Archive::Open(a_r.path, a_out.error);
 					if (!a || !a->Read(0, bytes)) {

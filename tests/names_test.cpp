@@ -63,6 +63,12 @@ int main(int argc, char** argv)
 	Book("Some Series Volume 3", "Some Series", 3);
 	Book("Hokkaido Gals Are Super Adorable Vol. 1-2", "Hokkaido Gals Are Super Adorable", 1);  // two in one: the first
 	Book("Hokkaido Gals Are Super Adorable Vol. 3-4", "Hokkaido Gals Are Super Adorable", 3);
+	{
+		const auto h = names::ParseBookName("Hokkaido Gals Are Super Adorable Vol. 3-4");
+		CHECK(h && h->volumeTo == 4 && h->label == "3-4");
+		const auto f = names::ParseBookName("Frieren Beyond Journey's End Vol. 01");
+		CHECK(f && f->volumeTo == 0 && f->label == "01");
+	}
 	Book("Some Series v4", "Some Series", 4);
 	Book("Grognak the Barbarian", nullptr, 0);
 	Book("Astoundingly Awesome Tales #5", nullptr, 0);

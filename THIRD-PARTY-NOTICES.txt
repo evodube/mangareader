@@ -17,8 +17,9 @@ its own licence, reproduced or referenced below.
    https://github.com/richgel999/miniz
 4. spdlog - Copyright (c) 2016 Gabi Melman - MIT licence
    https://github.com/gabime/spdlog
-5. Inter font - The Inter Project Authors (Rasmus Andersson) - SIL Open Font License 1.1
+5. Barlow Condensed font - The Barlow Project Authors (Jeremy Tribby) - SIL Open Font License 1.1
    Licence text ships next to the fonts in Data/F4SE/Plugins/MangaReader/Fonts.
+6. F4SE Menu Framework API header (optional at run time: the settings page is only added when it is installed)
 
 The keyboard/mouse hooks and the Present hook come from Holosong (same author, GPL-3.0).
 
