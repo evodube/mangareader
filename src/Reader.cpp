@@ -2171,21 +2171,13 @@ namespace Reader
 				Caps(dl, 21.0f, true, center - ImVec2(w * 0.5f, LineH(21.0f) * 0.5f), hud::kTextMuted, msg, 0.1f);
 			}
 			if (!base.empty()) {
-				// the frame round the spread: the line colour, a shadow, a faint glow
+				// the frame round the spread: just the line colour (stacked shadow boxes showed as a grey halo)
 				ImVec2 lo = ToScreen(base.front().a), hi = ToScreen(base.back().b);
 				for (const auto& p : base) {
 					lo = ImVec2((std::min)(lo.x, ToScreen(p.a).x), (std::min)(lo.y, ToScreen(p.a).y));
 					hi = ImVec2((std::max)(hi.x, ToScreen(p.b).x), (std::max)(hi.y, ToScreen(p.b).y));
 				}
 				const float f = U(3.0f);
-				for (int i = 4; i >= 1; --i) {
-					const float o = U(6.0f) * i;
-					dl->AddRectFilled(lo - ImVec2(o, o - U(8.0f)), hi + ImVec2(o, o + U(8.0f)), IM_COL32(0, 0, 0, 22), o);
-				}
-				for (int i = 3; i >= 1; --i) {
-					const float o = f + U(4.0f) * i;
-					dl->AddRect(lo - ImVec2(o, o), hi + ImVec2(o, o), Accent(0.05f), U(2.0f), 0, U(4.0f));
-				}
 				dl->AddRectFilled(lo - ImVec2(f, f), hi + ImVec2(f, f), hud::kLine);
 			}
 			for (const auto& p : base) {
