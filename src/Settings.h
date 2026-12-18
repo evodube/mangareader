@@ -37,7 +37,8 @@ namespace Settings
 
 	struct Data
 	{
-		Window window;  // the reader and the library share one window: size, text, place, backdrop
+		Window reader;
+		Window library;
 		int    accent = 0;  // 0 green, 1 amber, 2 cyan, 3 pink
 
 		bool twoPages = true;

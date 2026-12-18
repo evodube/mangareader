@@ -1206,7 +1206,7 @@ namespace Reader
 		float WantedFontUnit()
 		{
 			const auto& c = Cfg();
-			return (g_displayH / 800.0f) * (c.window.textPct / 80.0f);
+			return (g_displayH / 800.0f) * ((std::max)(c.reader.textPct, c.library.textPct) / 80.0f);
 		}
 
 		void ApplyFonts()
@@ -1834,7 +1834,7 @@ namespace Reader
 
 		void DrawReader(float a_dt, const std::vector<Act>& a_acts, const Pad& a_pad)
 		{
-			auto&       wcfg = Cfg().window;
+			auto&       wcfg = Cfg().reader;
 			auto*       dl = ImGui::GetForegroundDrawList();
 			g_win = Place(wcfg);
 			const bool  ready = g_book.pageCount > 0;
@@ -2352,7 +2352,7 @@ namespace Reader
 			if (g_rowsFrom != g_carriedVersion) {
 				BuildRows();
 			}
-			auto& wcfg = Cfg().window;
+			auto& wcfg = Cfg().library;
 			auto* dl = ImGui::GetForegroundDrawList();
 			g_win = Place(wcfg);
 			ModalStart();
@@ -3025,8 +3025,8 @@ namespace Reader
 		g_openFromPipBoy = c.openFromPipBoy;
 		std::error_code ec;
 		spdlog::info("INI: {} ({})", Settings::IniPath(), fs::exists(fs::path(FromUtf8(Settings::IniPath())), ec) ? "found" : "NOT FOUND - using defaults");
-		spdlog::info("Library key: {} ({}), open from the Pip-Boy: {}, two pages: {}, right to left: {}, window {}% (text {}%)",
-			KeyName(c.libraryVk), c.libraryVk, c.openFromPipBoy, c.twoPages, c.rightToLeft, c.window.sizePct, c.window.textPct);
+		spdlog::info("Library key: {} ({}), open from the Pip-Boy: {}, two pages: {}, right to left: {}, reader window {}% (text {}%), library window {}% (text {}%)",
+			KeyName(c.libraryVk), c.libraryVk, c.openFromPipBoy, c.twoPages, c.rightToLeft, c.reader.sizePct, c.reader.textPct, c.library.sizePct, c.library.textPct);
 	}
 
 	const DebugSwitches& GetDebugSwitches() { return g_dbg; }

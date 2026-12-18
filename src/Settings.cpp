@@ -60,11 +60,11 @@ namespace Settings
 			return std::isfinite(v) ? std::clamp(v, a_min, a_max) : a_def;
 		}
 
-		// [Window]; an INI from 0.2.0 (a window each for the reader and the library) gives its reader's values
-		void ReadWindow(Window& a_w)
+		// [Reader] and [Library] each have their own; an INI from 0.3.0 (one shared [Window]) gives both its values
+		void ReadWindow(const char* a_sec, Window& a_w)
 		{
-			const auto one = [](const char* a_key, int a_def, int a_min, int a_max) {
-				return ReadInt("Window", a_key, ReadInt("Reader", a_key, a_def, a_min, a_max), a_min, a_max);
+			const auto one = [&](const char* a_key, int a_def, int a_min, int a_max) {
+				return ReadInt(a_sec, a_key, ReadInt("Window", a_key, a_def, a_min, a_max), a_min, a_max);
 			};
 			a_w.sizePct = one("iWindowSize", 80, 40, 100);
 			a_w.textPct = one("iTextSize", 80, 50, 150);
@@ -84,7 +84,8 @@ namespace Settings
 				w(a_sec, "iPositionY", std::to_string(a_w.posY));
 				w(a_sec, "iBackgroundDim", std::to_string(a_w.dimPct));
 			};
-			win("Window", a_d.window);
+			win("Reader", a_d.reader);
+			win("Library", a_d.library);
 			w("Reader", "bTwoPages", b(a_d.twoPages));
 			w("Reader", "bRightToLeft", b(a_d.rightToLeft));
 			w("Reader", "bResetZoomOnTurn", b(a_d.resetZoomOnTurn));
@@ -166,11 +167,11 @@ namespace Settings
 			return c;
 		}
 
-		bool WindowSection(Window& a_w)
+		bool WindowSection(const char* a_title, Window& a_w, const char* a_id)
 		{
 			bool changed = false;
-			SeparatorText(T("menu.window"));
-			PushID("window");
+			SeparatorText(T(a_title));
+			PushID(a_id);
 			changed |= Slider("menu.size", &a_w.sizePct, 40, 100);
 			Tip(T("menu.size.tip"));
 			changed |= Slider("menu.text", &a_w.textPct, 50, 150);
@@ -192,15 +193,13 @@ namespace Settings
 
 			TextWrapped("%s", T("menu.intro"));
 
-			changed |= WindowSection(d.window);
-
-			SeparatorText(T("menu.reader"));
+			changed |= WindowSection("menu.reader", d.reader, "reader");
 			changed |= Box("menu.twopages", &d.twoPages);
 			changed |= Box("menu.rtl", &d.rightToLeft, "menu.rtl.tip");
 			changed |= Box("menu.resetzoom", &d.resetZoomOnTurn);
 			changed |= Box("menu.hide", &d.hideControls, "menu.hide.tip");
 
-			SeparatorText(T("menu.library"));
+			changed |= WindowSection("menu.library", d.library, "library");
 			changed |= Box("menu.unfound", &d.showUnfound, "menu.unfound.tip");
 			changed |= Box("menu.uncarried", &d.readUncarried, "menu.uncarried.tip");
 
@@ -262,7 +261,7 @@ namespace Settings
 			}
 
 			// a slider being dragged changes the picture straight away; the INI is written when it's let go
-			const bool moved = std::memcmp(&before.window, &d.window, sizeof(Window)) != 0 ||
+			const bool moved = std::memcmp(&before.reader, &d.reader, sizeof(Window)) != 0 || std::memcmp(&before.library, &d.library, sizeof(Window)) != 0 ||
 			                   before.accent != d.accent || before.twoPages != d.twoPages || before.rightToLeft != d.rightToLeft || before.hideControls != d.hideControls || before.mouseSpeed != d.mouseSpeed;
 			if (moved) {
 				++g_version;
@@ -278,7 +277,8 @@ namespace Settings
 		std::error_code ec;
 		g_ini = ToUtf8(std::filesystem::absolute(std::filesystem::path(L"Data\\F4SE\\Plugins\\MangaReader.ini"), ec).wstring());
 		auto& d = g_data;
-		ReadWindow(d.window);
+		ReadWindow("Reader", d.reader);
+		ReadWindow("Library", d.library);
 		d.twoPages = ReadBool("Reader", "bTwoPages", true);
 		d.rightToLeft = ReadBool("Reader", "bRightToLeft", true);
 		d.resetZoomOnTurn = ReadBool("Reader", "bResetZoomOnTurn", true);
