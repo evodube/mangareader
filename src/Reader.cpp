@@ -148,7 +148,7 @@ namespace Reader
 		{
 			constexpr std::uint32_t Esc = 0x01, Tab = 0x0F, Enter = 0x1C, NumEnter = 0x9C, Space = 0x39, Backspace = 0x0E;
 			constexpr std::uint32_t Left = 0xCB, Right = 0xCD, Up = 0xC8, Down = 0xD0, PgUp = 0xC9, PgDn = 0xD1, Home = 0xC7, End = 0xCF;
-			constexpr std::uint32_t A = 0x1E, D = 0x20, W = 0x11, S = 0x1F, T = 0x14, R = 0x13, G = 0x22, Z = 0x2C;
+			constexpr std::uint32_t A = 0x1E, D = 0x20, W = 0x11, S = 0x1F, T = 0x14, R = 0x13, G = 0x22, Z = 0x2C, H = 0x23;
 			constexpr std::uint32_t Minus = 0x0C, Equals = 0x0D, NumPlus = 0x4E, NumMinus = 0x4A;
 		}
 
@@ -172,6 +172,7 @@ namespace Reader
 			ToggleTwo,
 			ToggleDir,
 			ToggleShift,
+			ToggleControls,  // H: hide / show the reader's bars
 			ZoomIn,
 			ZoomOut,
 			ZoomReset
@@ -411,6 +412,7 @@ namespace Reader
 			case dik::T: act = Act::ToggleTwo; break;
 			case dik::R: act = Act::ToggleDir; break;
 			case dik::G: act = Act::ToggleShift; break;
+			case dik::H: act = Act::ToggleControls; break;
 			case dik::Z: act = Act::ZoomReset; break;
 			case dik::Equals:
 			case dik::NumPlus: act = Act::ZoomIn; break;
@@ -1393,6 +1395,7 @@ namespace Reader
 		bool Inside(ImVec2 a_p, ImVec2 a_a, ImVec2 a_b) { return a_p.x >= a_a.x && a_p.y >= a_a.y && a_p.x < a_b.x && a_p.y < a_b.y; }
 
 		bool   g_popupOpen = false;  // the quick settings under the gear
+		float  g_gearRight = 0.0f;   // the gear's right edge: the popup hangs from it
 		bool   g_modalHit = false;   // this frame's press landed on the popup: nothing under it gets it
 		ImVec2 g_popA{}, g_popB{};   // where the popup was last frame
 
@@ -1803,6 +1806,16 @@ namespace Reader
 			Toast(T(Cfg().rightToLeft ? "reader.rtl" : "reader.ltr"));
 		}
 
+		void ToggleControls()
+		{
+			Cfg().hideControls = !Cfg().hideControls;
+			Settings::Changed();
+			g_popupOpen = false;
+			if (Cfg().hideControls) {
+				Toast(T("reader.hidden"));
+			}
+		}
+
 		void ResetZoom()
 		{
 			g_zoom = 1.0f;
@@ -1826,13 +1839,22 @@ namespace Reader
 			g_win = Place(wcfg);
 			const bool  ready = g_book.pageCount > 0;
 
-			// ---- the window's parts (design: 62 top bar, 12 gaps, 104 bottom bar)
+			// ---- the window's parts (design: 62 top bar, 12 gaps, 104 bottom bar). Controls hidden: the pages get the
+			// window, less a strip down each side; the eye that brings the bars back sits in the right-hand one.
+			const bool   hidden = Cfg().hideControls;
 			const ImVec2 wa = g_win.a, wb = g_win.b;
 			const float  topH = U(62.0f), gapH = U(12.0f), botH = U(104.0f);
+			const float  btn = U(44.0f);
+			const float  strip = btn + U(20.0f);
 			const ImVec2 topA = wa, topB(wb.x, wa.y + topH);
 			const ImVec2 botA(wa.x, wb.y - botH), botB = wb;
-			g_areaA = ImVec2(wa.x, topB.y + gapH);
-			g_areaB = ImVec2(wb.x, botA.y - gapH);
+			if (hidden) {
+				g_areaA = ImVec2(wa.x + strip, wa.y);
+				g_areaB = ImVec2(wb.x - strip, wb.y);
+			} else {
+				g_areaA = ImVec2(wa.x, topB.y + gapH);
+				g_areaB = ImVec2(wb.x, botA.y - gapH);
+			}
 			const ImVec2 center = AreaCenter();
 			ModalStart();
 
@@ -1855,6 +1877,7 @@ namespace Reader
 				case Act::ToggleTwo: ToggleTwoPages(); break;
 				case Act::ToggleDir: ToggleDirection(); break;
 				case Act::ToggleShift: g_shift = !g_shift; break;
+				case Act::ToggleControls: ToggleControls(); break;
 				case Act::ZoomIn: ZoomAt(g_zoom * 1.25f, center); break;
 				case Act::ZoomOut: ZoomAt(g_zoom / 1.25f, center); break;
 				case Act::ZoomReset: ResetZoom(); break;
@@ -1890,6 +1913,9 @@ namespace Reader
 				if (a_pad.pressed & XINPUT_GAMEPAD_RIGHT_THUMB) {
 					ResetZoom();
 				}
+				if (a_pad.pressed & XINPUT_GAMEPAD_START) {
+					ToggleControls();
+				}
 				const float zoomRate = a_pad.rt - a_pad.lt;
 				if (std::fabs(zoomRate) > 0.05f) {
 					ZoomAt(g_zoom * std::exp(zoomRate * 1.6f * a_dt), center);
@@ -1919,16 +1945,33 @@ namespace Reader
 			// ---- backdrop
 			Backdrop(dl, wcfg);
 
-			// ---- top bar: title, volume and page, gear, library
+			bool clickedEye = false;
+			if (hidden) {
+				// ---- controls hidden: only the eye, faint until the mouse is on it
+				const ImVec2 ea(wb.x - (strip + btn) * 0.5f, wa.y + U(9.0f));
+				const bool   over = !g_modalHit && Inside(g_m.pos, ea, ea + ImVec2(btn, btn));
+				const float  a = over ? 1.0f : 0.6f;
+				hud::Chamfer(dl, ea, ea + ImVec2(btn, btn), U(9.0f), hud::Fade(hud::kPanel, a), hud::Fade(hud::kLine, a), U(1.5f));
+				hud::Eye(dl, ea + ImVec2(btn, btn) * 0.5f, U(26.0f), Accent(a), U(1.8f), false);
+				clickedEye = over && g_m.pressed;
+				if (clickedEye) {
+					g_uiHit = true;
+				}
+			} else {
+			// ---- top bar: title, volume and page, gear, library, hide
 			const auto sp0 = Spreads();
 			const int  s0 = ready && !sp0.empty() ? mr::SpreadOf(sp0, std::clamp(g_page, 0, g_book.pageCount - 1)) : 0;
 			Panel(dl, topA, topB, 14.0f);
 			bool clickedGear = false, clickedLibrary = false;
 			{
-				const float  btn = U(44.0f);
 				const float  cy = (topA.y + topB.y) * 0.5f;
-				const ImVec2 libA(topB.x - U(24.0f) - btn, cy - btn * 0.5f);
+				const ImVec2 eyeA(topB.x - U(24.0f) - btn, cy - btn * 0.5f);
+				Divider(dl, ImVec2(eyeA.x - U(17.0f), cy), 32.0f);
+				const ImVec2 libA(eyeA.x - U(34.0f) - btn, cy - btn * 0.5f);
 				const ImVec2 gearA(libA.x - U(16.0f) - btn, cy - btn * 0.5f);
+				g_gearRight = gearA.x + btn;
+				clickedEye = HitButton(dl, eyeA, eyeA + ImVec2(btn, btn), U(8.0f));
+				hud::Eye(dl, eyeA + ImVec2(btn, btn) * 0.5f, U(26.0f), IM_COL32(201, 216, 191, 255), U(1.8f), true);
 				clickedGear = HitButton(dl, gearA, gearA + ImVec2(btn, btn), U(8.0f), false, g_popupOpen);
 				hud::Gear(dl, gearA + ImVec2(btn, btn) * 0.5f, U(25.0f), IM_COL32(201, 216, 191, 255), U(1.8f));
 				clickedLibrary = HitButton(dl, libA, libA + ImVec2(btn, btn), U(8.0f));
@@ -2101,12 +2144,19 @@ namespace Reader
 				}
 			}
 
+			}  // controls shown
+			if (clickedEye) {
+				ToggleControls();
+			}
+
 			// ---- mouse in the page area: wheel zooms where it points, drag moves, a click on a side turns the page
 			const bool inArea = Inside(g_m.pos, g_areaA, g_areaB);
 			if (g_m.wheel != 0.0f && ready && inArea && !g_popupOpen) {
 				ZoomAt(g_zoom * std::pow(1.18f, g_m.wheel), g_m.pos);
 			}
-			MoveWindow(wcfg, topA, topB);
+			if (!hidden) {
+				MoveWindow(wcfg, topA, topB);
+			}
 			if (g_m.pressed) {
 				g_pressAt = g_m.pos;
 				g_dragging = false;
@@ -2209,9 +2259,8 @@ namespace Reader
 
 			// ---- on top: a short message, the quick settings
 			DrawToast(dl, ImVec2(center.x, g_areaB.y - U(18.0f)));
-			if (g_popupOpen) {
-				const float btn = U(44.0f);
-				DrawQuickSettings(dl, ImVec2(topB.x - U(24.0f) - btn - U(16.0f) + btn, topB.y), wcfg);
+			if (g_popupOpen && !hidden) {
+				DrawQuickSettings(dl, ImVec2(g_gearRight, topB.y), wcfg);
 			}
 		}
 

@@ -25,6 +25,8 @@ Reading
     Shift pairs      G (when every double page is split in the wrong place)
     Close            Esc (back to the library if you came from it), Tab, or right-click
     Progress bar     drag along it to jump
+    Hide controls    H, the eye button or the controller's Start button: only the manga is left, and an eye to
+                     bring the controls back
     Move the window  drag its title bar
     Library          wheel, or drag the up/down slider on the right (click its track to jump)
     Window size      the gear button in the reader (size, text size, background dim; the library uses the same window)

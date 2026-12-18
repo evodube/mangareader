@@ -88,6 +88,7 @@ namespace Settings
 			w("Reader", "bTwoPages", b(a_d.twoPages));
 			w("Reader", "bRightToLeft", b(a_d.rightToLeft));
 			w("Reader", "bResetZoomOnTurn", b(a_d.resetZoomOnTurn));
+			w("Reader", "bHideControls", b(a_d.hideControls));
 			w("Library", "bShowUnfound", b(a_d.showUnfound));
 			w("Library", "bReadUncarried", b(a_d.readUncarried));
 			w("Look", "iAccent", std::to_string(a_d.accent));
@@ -197,6 +198,7 @@ namespace Settings
 			changed |= Box("menu.twopages", &d.twoPages);
 			changed |= Box("menu.rtl", &d.rightToLeft, "menu.rtl.tip");
 			changed |= Box("menu.resetzoom", &d.resetZoomOnTurn);
+			changed |= Box("menu.hide", &d.hideControls, "menu.hide.tip");
 
 			SeparatorText(T("menu.library"));
 			changed |= Box("menu.unfound", &d.showUnfound, "menu.unfound.tip");
@@ -261,7 +263,7 @@ namespace Settings
 
 			// a slider being dragged changes the picture straight away; the INI is written when it's let go
 			const bool moved = std::memcmp(&before.window, &d.window, sizeof(Window)) != 0 ||
-			                   before.accent != d.accent || before.twoPages != d.twoPages || before.rightToLeft != d.rightToLeft || before.mouseSpeed != d.mouseSpeed;
+			                   before.accent != d.accent || before.twoPages != d.twoPages || before.rightToLeft != d.rightToLeft || before.hideControls != d.hideControls || before.mouseSpeed != d.mouseSpeed;
 			if (moved) {
 				++g_version;
 			}
@@ -280,6 +282,7 @@ namespace Settings
 		d.twoPages = ReadBool("Reader", "bTwoPages", true);
 		d.rightToLeft = ReadBool("Reader", "bRightToLeft", true);
 		d.resetZoomOnTurn = ReadBool("Reader", "bResetZoomOnTurn", true);
+		d.hideControls = ReadBool("Reader", "bHideControls", false);
 		d.showUnfound = ReadBool("Library", "bShowUnfound", true);
 		d.readUncarried = ReadBool("Library", "bReadUncarried", false);
 		d.accent = ReadInt("Look", "iAccent", 0, 0, 3);

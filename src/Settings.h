@@ -42,6 +42,7 @@ namespace Settings
 
 		bool twoPages = true;
 		bool rightToLeft = true;
+		bool hideControls = false;  // the reader's bars hidden: only the manga and the eye that brings them back
 		bool resetZoomOnTurn = true;
 
 		bool showUnfound = true;     // the library shows a started series' volumes you haven't found yet (faded)

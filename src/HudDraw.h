@@ -122,6 +122,27 @@ namespace hud
 		dl->AddLine(c + ImVec2(a, -a), c + ImVec2(-a, a), col, t);
 	}
 
+	// An eye (a_slashed: with a line through it, "hide")
+	inline void Eye(ImDrawList* dl, ImVec2 c, float s, ImU32 col, float t, bool a_slashed)
+	{
+		constexpr int n = 14;
+		ImVec2        p[n * 2];
+		const float   w = s * 0.42f, h = s * 0.27f;
+		for (int i = 0; i < n; ++i) {
+			const float u = static_cast<float>(i) / (n - 1);
+			const float x = c.x - w + 2.0f * w * u;
+			const float y = h * std::sin(u * 3.1415927f);
+			p[i] = ImVec2(x, c.y - y);              // the top lid, left to right
+			p[n * 2 - 1 - i] = ImVec2(x, c.y + y);  // the bottom lid, back from right to left
+		}
+		dl->AddPolyline(p, n * 2, col, ImDrawFlags_Closed, t);
+		dl->AddCircle(c, s * 0.13f, col, 20, t);
+		if (a_slashed) {
+			const float a = s * 0.34f;
+			dl->AddLine(ImVec2(c.x - a, c.y + a), ImVec2(c.x + a, c.y - a), col, t);
+		}
+	}
+
 	inline void Gear(ImDrawList* dl, ImVec2 c, float s, ImU32 col, float t)
 	{
 		constexpr int teeth = 8;
