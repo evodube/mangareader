@@ -663,6 +663,17 @@ namespace Reader
 			g_libScanned = true;
 			std::error_code ec;
 			spdlog::info("Library: {} volume files in {}", g_lib.volumes.size(), ToUtf8(fs::absolute(kRoot, ec).wstring()));
+			// per series folder: which volumes it has
+			for (std::size_t i = 0; i < g_lib.volumes.size();) {
+				std::size_t j = i;
+				std::string nums;
+				while (j < g_lib.volumes.size() && g_lib.volumes[j].seriesKey == g_lib.volumes[i].seriesKey) {
+					nums += (nums.empty() ? "" : ", ") + std::to_string(g_lib.volumes[j].number);
+					++j;
+				}
+				spdlog::info("  {}: volume {}", g_lib.volumes[i].series, nums);
+				i = j;
+			}
 			for (const auto& p : g_lib.problems) {
 				spdlog::warn("  skipped: {}", p);
 			}
@@ -2228,7 +2239,8 @@ namespace Reader
 			}
 			const auto* v = g_lib.Find(req->series, req->volume);
 			if (!v) {
-				spdlog::info("No file for {} (series folder \"{}\", volume {})", req->book, req->series, req->volume);
+				spdlog::info("No file for {}: looked for a folder named \"{}\" in Data\\MangaReader (spaces, capitals and punctuation don't matter) with volume {} in it",
+					req->book, req->series, req->volume);
 				if (req->fromCollector) {
 					Notify(F("hud.nofile", { { "book", req->book }, { "series", req->series } }));
 				}

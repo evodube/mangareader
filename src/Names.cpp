@@ -150,11 +150,25 @@ namespace mr::names
 	{
 		std::string out;
 		out.reserve(a_series.size());
+		int depth = 0;  // "[Digital]", "(2019)", "{Group}": not part of the name
 		for (const char c : a_series) {
-			if (IsAlnum(c)) {
+			if (c == '[' || c == '(' || c == '{') {
+				++depth;
+			} else if ((c == ']' || c == ')' || c == '}') && depth > 0) {
+				--depth;
+			} else if (depth > 0) {
+				continue;
+			} else if (IsAlnum(c)) {
 				out += Lower(c);
 			} else if (static_cast<unsigned char>(c) >= 0x80) {
 				out += c;  // letters outside English (UTF-8 bytes): kept as they are
+			}
+		}
+		if (out.empty() && !a_series.empty()) {  // the whole name in brackets: use it anyway
+			for (const char c : a_series) {
+				if (IsAlnum(c)) {
+					out += Lower(c);
+				}
 			}
 		}
 		return out;
@@ -183,16 +197,35 @@ namespace mr::names
 		if (nums.empty()) {
 			return std::nullopt;
 		}
-		for (auto it = nums.rbegin(); it != nums.rend(); ++it) {
-			if (VolumeWordBefore(lower, it->start) && it->value > 0) {
-				return it->value;
+		// which characters are inside [ ], ( ) or { } ("[1r0n]", "(2019)", "(Digital)")
+		std::vector<bool> bracketed(lower.size(), false);
+		{
+			int depth = 0;
+			for (std::size_t i = 0; i < lower.size(); ++i) {
+				const char c = lower[i];
+				if (c == '[' || c == '(' || c == '{') {
+					++depth;
+				} else if ((c == ']' || c == ')' || c == '}') && depth > 0) {
+					--depth;
+				} else {
+					bracketed[i] = depth > 0;
+				}
 			}
 		}
-		// no "vol": a lone number, or the first one ("07 - Title (2019).cbz": the year comes later)
-		for (const auto& n : nums) {
-			const bool year = n.end - n.start == 4 && n.value >= 1900 && n.value <= 2100;
-			if (!year && n.value > 0 && n.value < 1000) {
-				return n.value;
+		// 1. "v01", "vol. 1", "vol 1", "volume 1"... outside brackets: the first one
+		// 2. the same inside brackets ("Frieren (v01)")
+		for (const bool inside : { false, true }) {
+			for (const auto& n : nums) {
+				if (bracketed[n.start] == inside && n.value > 0 && VolumeWordBefore(lower, n.start)) {
+					return n.value;
+				}
+			}
+		}
+		// 3. no volume word: the last plain number outside brackets that isn't a year ("07", "100 Girlfriends 05")
+		for (auto it = nums.rbegin(); it != nums.rend(); ++it) {
+			const bool year = it->end - it->start == 4 && it->value >= 1900 && it->value <= 2100;
+			if (!bracketed[it->start] && !year && it->value > 0 && it->value < 1000) {
+				return it->value;
 			}
 		}
 		return std::nullopt;

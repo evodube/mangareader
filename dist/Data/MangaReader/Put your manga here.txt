@@ -9,7 +9,11 @@ The series folder's name has to match the book's name in the game (Manga Collect
 Vol. 01" goes in "Frieren Beyond Journey's End"). Spaces, capitals and punctuation don't matter:
 "FrierenBeyondJourneysEnd" works too.
 
-The volume number comes from the file name: "Vol 01", "v1", "Volume 1" or just "01" all work.
+Inside the folder the file can be called anything, as long as its name has the volume in it:
+"v01", "v1", "Vol. 1", "Vol 1", "Vol.01" or "Volume 1". Release tags are fine:
+"[Group] Frieren - Beyond Journey's End v01 (2021) (Digital).cbz" is volume 1.
+A file with just a number ("07.cbz") works too.
+Tags in brackets on the folder name are ignored as well: "Frieren Beyond Journey's End [Digital]".
 
 CBZ is a zip file of pictures (JPG, PNG, WEBP, GIF, BMP or TIFF). CBR (RAR) isn't supported: unpack it and zip it
 again as .cbz, or put the pictures in a folder.

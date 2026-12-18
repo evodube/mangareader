@@ -71,6 +71,8 @@ int main(int argc, char** argv)
 	CHECK(names::Key("Frieren: Beyond Journey's End") == names::Key("FrierenBeyondJourneysEnd"));
 	CHECK(names::Key("Dragon Ball Z") == names::Key("Dragonball Z"));
 	CHECK(names::Key("Tomo-chan Is a Girl!") == names::Key("tomochan is a girl"));
+	CHECK(names::Key("Frieren Beyond Journey's End [Digital] (2021)") == names::Key("Frieren Beyond Journey's End"));
+	CHECK(names::Key("Overlord (Light Novel)") == names::Key("Overlord"));
 
 	// ---- file names
 	Vol("Vol 01", "Frieren", 1);
@@ -85,6 +87,17 @@ int main(int argc, char** argv)
 	Vol("Overlord 2 v05", "Overlord 2", 5);
 	Vol("Cover", "", 0);
 	Vol("Dragon Ball Z c001-010 v1", "Dragon Ball Z", 1);
+	// whatever else is in the name, "v01" / "vol. 1" / "vol 1" decides
+	Vol("[1r0n] Frieren - Beyond Journey's End v01 (2021) (Digital) (1r0n)", "Frieren Beyond Journey's End", 1);
+	Vol("Frieren Vol. 1", "", 1);
+	Vol("Frieren vol 1", "", 1);
+	Vol("Frieren_v01", "", 1);
+	Vol("frieren-vol.12-final", "", 12);
+	Vol("Some Random Name v07 [v2]", "", 7);
+	Vol("Scans (v03)", "", 3);
+	Vol("100 Girlfriends 05", "The 100 Girlfriends Who Really Really Love You", 5);
+	Vol("Volume 01 - Chapters 1-9", "", 1);
+	Vol("Rev2 Edition", "", 2);  // no volume word: the plain number
 
 	// ---- page order
 	CHECK(names::NaturalLess("page2.jpg", "page10.jpg"));
