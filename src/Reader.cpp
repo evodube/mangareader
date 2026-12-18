@@ -1569,8 +1569,21 @@ namespace Reader
 		}
 
 		// The quick settings under the gear: this window's size, text and backdrop
+		// While one of its sliders is held the popup stays exactly where it was: the window (and the gear it hangs
+		// from) changes size under it as you drag, and a moving track made the value jump back and forth.
+		Win    g_popWin{};
+		ImVec2 g_popAnchor{};
+
 		void DrawQuickSettings(ImDrawList* a_dl, ImVec2 a_anchor, Settings::Window& a_w)
 		{
+			if (g_sliderHeld >= 10) {
+				a_anchor = g_popAnchor;
+			} else {
+				g_popWin = g_win;
+				g_popAnchor = a_anchor;
+			}
+			const Win live = g_win;
+			g_win = g_popWin;  // its own size, as when the drag started
 			const float  w = U(330.0f);
 			const ImVec2 a(a_anchor.x - w, a_anchor.y + U(8.0f));
 			const float  pad = U(22.0f);
@@ -1599,6 +1612,7 @@ namespace Reader
 				Settings::Changed();
 			}
 			g_modalHit = modal;
+			g_win = live;
 		}
 
 		// ================================================================ the reader
