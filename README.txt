@@ -26,13 +26,13 @@ Reading
     Close            Esc (back to the library if you came from it), Tab, or right-click
     Progress bar     drag along it to jump
     Move the window  drag its title bar
-    Window size      the gear button in the reader (size, text size, background dim)
+    Window size      the gear button in the reader (size, text size, background dim; the library uses the same window)
 
     Controller       D-pad / bumpers turn pages, triggers zoom, sticks move, Y one/two pages, X direction, B back
 
 Each volume reopens where you left it (Data\F4SE\Plugins\MangaReader\Progress.txt).
 
-Settings: F4SE Menu Framework > Manga Reader (each window's size, text size, position and background, the
+Settings: F4SE Menu Framework > Manga Reader (the window's size, text size, position and background, the
           accent colour, the library key...), or Data\F4SE\Plugins\MangaReader.ini
 Log:      Documents\My Games\Fallout4\F4SE\MangaReader.log
 
