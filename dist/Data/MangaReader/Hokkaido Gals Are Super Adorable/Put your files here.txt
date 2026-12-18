@@ -1,0 +1,8 @@
+Hokkaido Gals Are Super Adorable
+Manga Collector has Vol. 1-2, Vol. 3-4 (two volumes in one book).
+Name each file after the book's first volume: "Vol. 1-2.cbz", "Vol. 3-4.cbz" work.
+
+Put your CBZ files (or a folder of pictures per volume) in this folder.
+Any file name works, as long as it has the volume in it: "v01", "Vol. 1", "Vol 1" or "Volume 1".
+    Vol. 1-2.cbz
+    Vol. 3-4.cbz

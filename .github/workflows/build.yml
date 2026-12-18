@@ -80,7 +80,7 @@ jobs:
           Copy-Item dist/Data/F4SE/Plugins/MangaReader.ini "$plugins/"
           Copy-Item dist/Data/F4SE/Plugins/MangaReader/Lang/* "$plugins/MangaReader/Lang/"
           Copy-Item assets/fonts/* "$plugins/MangaReader/Fonts/"
-          Copy-Item "dist/Data/MangaReader/*" "$out/Data/MangaReader/"
+          Copy-Item -Recurse "dist/Data/MangaReader/*" "$out/Data/MangaReader/"
           foreach ($f in "LICENSE.txt","EXCEPTIONS.txt","THIRD-PARTY-NOTICES.txt","README.txt") { Copy-Item $f "$plugins/MangaReader/" }
           Get-ChildItem -Recurse $out | Format-Table FullName, Length
 

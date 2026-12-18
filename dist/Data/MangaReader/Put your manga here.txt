@@ -1,5 +1,8 @@
 Put your manga here: one folder per series, one CBZ file (or one folder of pictures) per volume.
 
+There's already a folder for every Manga Collector series, named exactly as its books are in the game. Just put each
+series' files in its folder (each has a note saying which volumes Manga Collector has).
+
     Data\MangaReader\Frieren Beyond Journey's End\Vol 01.cbz
     Data\MangaReader\Frieren Beyond Journey's End\Vol 02.cbz
     Data\MangaReader\Overlord\Overlord v01.cbz

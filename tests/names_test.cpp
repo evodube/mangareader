@@ -61,6 +61,8 @@ int main(int argc, char** argv)
 	Book("The 100 Girlfriends Who Really Really Love You Vol. 18", "The 100 Girlfriends Who Really Really Love You", 18);
 	Book("Chillin in Another World with Level 2 Super Cheat Powers Vol. 12", "Chillin in Another World with Level 2 Super Cheat Powers", 12);
 	Book("Some Series Volume 3", "Some Series", 3);
+	Book("Hokkaido Gals Are Super Adorable Vol. 1-2", "Hokkaido Gals Are Super Adorable", 1);  // two in one: the first
+	Book("Hokkaido Gals Are Super Adorable Vol. 3-4", "Hokkaido Gals Are Super Adorable", 3);
 	Book("Some Series v4", "Some Series", 4);
 	Book("Grognak the Barbarian", nullptr, 0);
 	Book("Astoundingly Awesome Tales #5", nullptr, 0);
@@ -90,6 +92,9 @@ int main(int argc, char** argv)
 	// whatever else is in the name, "v01" / "vol. 1" / "vol 1" decides
 	Vol("[1r0n] Frieren - Beyond Journey's End v01 (2021) (Digital) (1r0n)", "Frieren Beyond Journey's End", 1);
 	Vol("Frieren Vol. 1", "", 1);
+	Vol("Vol. 1-2", "Hokkaido Gals Are Super Adorable", 1);
+	Vol("Hokkaido Gals Are Super Adorable Vol. 3-4", "Hokkaido Gals Are Super Adorable", 3);
+	Vol("Hokkaido Gals v03-04 (Digital)", "Hokkaido Gals Are Super Adorable", 3);
 	Vol("Frieren vol 1", "", 1);
 	Vol("Frieren_v01", "", 1);
 	Vol("frieren-vol.12-final", "", 12);
