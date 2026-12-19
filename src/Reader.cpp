@@ -46,6 +46,7 @@
 
 #include <cfloat>
 #include <set>
+#include <span>
 namespace fs = std::filesystem;
 
 
@@ -685,8 +686,41 @@ namespace Reader
 			return a_f->CalcTextSizeA(a_size, FLT_MAX, a_wrap, a_t.data(), a_t.data() + a_t.size());
 		}
 
+		// Letters past Latin (Cyrillic, Greek, Chinese, Japanese, Korean...): Barlow Condensed has none, so the fonts take
+		// them from Windows' own fonts. Only the letters actually shown are added; a new one rebuilds the fonts.
+		std::set<ImWchar> g_seenChars;
+		bool              g_fontsNeedRebuild = false;
+
+		void NoteText(std::string_view a_t)
+		{
+			const auto* p = reinterpret_cast<const unsigned char*>(a_t.data());
+			const auto* e = p + a_t.size();
+			while (p < e) {
+				std::uint32_t c = *p;
+				int           n = 1;
+				if (c >= 0xF0) {
+					n = 4;
+					c &= 0x07;
+				} else if (c >= 0xE0) {
+					n = 3;
+					c &= 0x0F;
+				} else if (c >= 0xC0) {
+					n = 2;
+					c &= 0x1F;
+				}
+				for (int i = 1; i < n && p + i < e; ++i) {
+					c = (c << 6) | (p[i] & 0x3F);
+				}
+				p += n;
+				if (c >= 0x250 && c <= 0xFFFF && g_seenChars.insert(static_cast<ImWchar>(c)).second) {
+					g_fontsNeedRebuild = true;
+				}
+			}
+		}
+
 		void Text(ImDrawList* a_dl, ImFont* a_f, float a_size, ImVec2 a_p, ImU32 a_col, std::string_view a_t, float a_wrap = 0.0f)
 		{
+			NoteText(a_t);
 			a_dl->AddText(a_f, a_size, a_p, a_col, a_t.data(), a_t.data() + a_t.size(), a_wrap);
 		}
 
@@ -1233,9 +1267,52 @@ namespace Reader
 				fc.SizePixels = a_px;
 				return io.Fonts->AddFontDefault(&fc);
 			};
+			// the letters Barlow doesn't have, from Windows' fonts: Segoe UI (Cyrillic, Greek...), Microsoft YaHei and
+			// JhengHei (Chinese, and Japanese kana), Yu Gothic (Japanese), Malgun Gothic (Korean)
+			static std::vector<ImWchar> extra;
+			extra.clear();
+			if (!g_seenChars.empty()) {
+				ImFontGlyphRangesBuilder b;
+				for (const ImWchar c : g_seenChars) {
+					b.AddChar(c);
+				}
+				ImVector<ImWchar> r;
+				b.BuildRanges(&r);
+				extra.assign(r.begin(), r.end());
+			}
+			wchar_t winDir[MAX_PATH]{};
+			::GetWindowsDirectoryW(winDir, MAX_PATH);
+			const fs::path fontsDir = fs::path(winDir) / L"Fonts";
+			const auto     merge = [&](bool a_bold, float a_px) {
+                if (extra.empty()) {
+                    return;
+                }
+                static const wchar_t* bold[] = { L"seguisb.ttf", L"msyhbd.ttc", L"msjhbd.ttc", L"YuGothB.ttc", L"malgunbd.ttf", L"segoeui.ttf", L"msyh.ttc", L"msjh.ttc", L"YuGothM.ttc", L"malgun.ttf", L"simsun.ttc", L"msgothic.ttc" };
+                static const wchar_t* medium[] = { L"segoeui.ttf", L"msyh.ttc", L"msjh.ttc", L"YuGothM.ttc", L"malgun.ttf", L"seguisb.ttf", L"msyhbd.ttc", L"simsun.ttc", L"msgothic.ttc" };
+                const auto            list = a_bold ? std::span<const wchar_t* const>(bold) : std::span<const wchar_t* const>(medium);
+                for (const wchar_t* name : list) {
+                    const fs::path  path = fontsDir / name;
+                    std::error_code ec2;
+                    if (!fs::exists(path, ec2)) {
+                        continue;
+                    }
+                    ImFontConfig fc;
+                    fc.MergeMode = true;  // only letters the fonts before it lack
+                    fc.OversampleH = 1;
+                    fc.OversampleV = 1;
+                    io.Fonts->AddFontFromFileTTF(ToUtf8(path.wstring()).c_str(), a_px, &fc, extra.data());
+                }
+			};
 			g_fBoldBig = load(semi, std::round(kBigPx * u));
+			merge(true, std::round(kBigPx * u));
 			g_fBoldSmall = load(semi, std::round(kSmallPx * u));
+			merge(true, std::round(kSmallPx * u));
 			g_fMedSmall = load(med, std::round(kSmallPx * u));
+			merge(false, std::round(kSmallPx * u));
+			g_fontsNeedRebuild = false;
+			if (!g_seenChars.empty()) {
+				spdlog::info("UI: {} letters beyond Latin taken from Windows' fonts", g_seenChars.size());
+			}
 			io.FontDefault = g_fBoldSmall;
 			spdlog::info("UI: fonts made for {:.2f}x ({})", u, have ? "Barlow Condensed" : "MISSING (Data\\F4SE\\Plugins\\MangaReader\\Fonts) - using ImGui's own");
 		}
@@ -1248,6 +1325,7 @@ namespace Reader
 			io.IniFilename = nullptr;
 			io.LogFilename = nullptr;
 			io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
+			NoteText(mr::lang::AllText());  // the translation's letters, from the first frame
 			ApplyFonts();
 			return ImGui_ImplDX11_Init(g_dev, g_ctx);
 		}
@@ -1285,6 +1363,7 @@ namespace Reader
 
 		void Spaced(ImDrawList* a_dl, ImFont* a_f, float a_size, ImVec2 a_p, ImU32 a_col, std::string_view a_t, float a_em)
 		{
+			NoteText(a_t);
 			const char* p = a_t.data();
 			const char* e = p + a_t.size();
 			float       x = a_p.x;
@@ -3209,7 +3288,7 @@ namespace Reader
 			}
 			// text size changed (or the screen): fonts made for the new size, once the slider is let go
 			const float want = WantedFontUnit();
-			if (g_sliderHeld < 0 && std::fabs(want - g_fontBuiltFor) > g_fontBuiltFor * 0.03f) {
+			if (g_sliderHeld < 0 && (g_fontsNeedRebuild || std::fabs(want - g_fontBuiltFor) > g_fontBuiltFor * 0.03f)) {
 				ApplyFonts();
 			}
 		}

@@ -102,6 +102,16 @@ namespace mr::lang
 		return "?";
 	}
 
+	std::string AllText()
+	{
+		std::string out;
+		for (const auto& [key, text] : g_lines) {
+			out += text;
+			out += '\n';
+		}
+		return out;
+	}
+
 	std::string F(std::string_view a_key, std::initializer_list<Arg> a_args)
 	{
 		const std::string_view text = T(a_key);

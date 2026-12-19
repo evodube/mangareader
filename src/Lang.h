@@ -30,6 +30,9 @@ namespace mr::lang
 
 	[[nodiscard]] const char* T(std::string_view a_key);  // stays valid for the session
 
+	// Every line in the loaded language, run together (for working out which letters the fonts need)
+	[[nodiscard]] std::string AllText();
+
 	using Arg = std::pair<std::string_view, std::string>;
 	[[nodiscard]] std::string F(std::string_view a_key, std::initializer_list<Arg> a_args);
 }
