@@ -1,0 +1,236 @@
+[0mchecking for platform ... [32;1mwindows (x64)[0m
+[0m[33;1mDetecting Visual Studio environment (cached); run `xmake global --clean` first if vs updated.[0m
+[0mchecking for vswhere.exe ... [32;1mC:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe[0m
+[0mchecking for cl.exe ... [32;1mC:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\MSVC\14.44.35207\bin\HostX64\x64\cl.exe[0m
+[0mchecking for Microsoft C/C++ Compiler (x64) ... [32;1mok[0m
+[0mchecking for Microsoft Visual Studio (x64) version ... [32;1m2022[0m
+[0mchecking for zig ... [31;1mno[0m
+[0mchecking for nim ... [31;1mno[0m
+[0mchecking for dotnet ... [32;1mC:\Program Files\dotnet\dotnet.exe[0m
+[0mchecking for .NET SDK version ... [32;1m11.0.101[0m
+[0mchecking for .NET SDK directory ... [32;1mC:\Program Files\dotnet\sdk\11.0.101[0m
+[0mchecking for git ... [32;1mC:\Program Files\Git\bin\git.exe[0m
+[0mchecking for gzip ... [32;1mC:\Program Files\Git\usr\bin\gzip.exe[0m
+[0mchecking for tar ... [32;1mC:\Windows\System32\tar.exe[0m
+[0mchecking for curl ... [32;1mD:\a\mangareader\mangareader\.xmake-cache\winenv\bin\curl[0m
+pinging the host(gitlab.com) ... 34 ms
+pinging the host(github.com) ... 107 ms
+updating repositories .. 
+cloning repository(build-artifacts): https://gitlab.com/xmake-mirror/build-artifacts.git to C:\Users\runneradmin\AppData\Local\.xmake\repositories\build-artifacts ..
+Cloning into 'C:\Users\runneradmin\AppData\Local\.xmake\repositories\build-artifacts'...
+Updating files:  21% (542/2478)
+Updating files:  22% (546/2478)
+Updating files:  23% (570/2478)
+Updating files:  24% (595/2478)
+Updating files:  25% (620/2478)
+Updating files:  26% (645/2478)
+Updating files:  27% (670/2478)
+Updating files:  28% (694/2478)
+Updating files:  29% (719/2478)
+Updating files:  30% (744/2478)
+Updating files:  31% (769/2478)
+Updating files:  32% (793/2478)
+Updating files:  33% (818/2478)
+Updating files:  34% (843/2478)
+Updating files:  35% (868/2478)
+Updating files:  36% (893/2478)
+Updating files:  37% (917/2478)
+Updating files:  38% (942/2478)
+Updating files:  39% (967/2478)
+Updating files:  40% (992/2478)
+Updating files:  41% (1016/2478)
+Updating files:  42% (1041/2478)
+Updating files:  43% (1066/2478)
+Updating files:  44% (1091/2478)
+Updating files:  45% (1116/2478)
+Updating files:  46% (1140/2478)
+Updating files:  47% (1165/2478)
+Updating files:  48% (1190/2478)
+Updating files:  49% (1215/2478)
+Updating files:  49% (1231/2478)
+Updating files:  50% (1239/2478)
+Updating files:  51% (1264/2478)
+Updating files:  52% (1289/2478)
+Updating files:  53% (1314/2478)
+Updating files:  54% (1339/2478)
+Updating files:  55% (1363/2478)
+Updating files:  56% (1388/2478)
+Updating files:  57% (1413/2478)
+Updating files:  58% (1438/2478)
+Updating files:  59% (1463/2478)
+Updating files:  60% (1487/2478)
+Updating files:  61% (1512/2478)
+Updating files:  62% (1537/2478)
+Updating files:  63% (1562/2478)
+Updating files:  64% (1586/2478)
+Updating files:  65% (1611/2478)
+Updating files:  65% (1632/2478)
+Updating files:  66% (1636/2478)
+Updating files:  67% (1661/2478)
+Updating files:  68% (1686/2478)
+Updating files:  69% (1710/2478)
+Updating files:  70% (1735/2478)
+Updating files:  71% (1760/2478)
+Updating files:  72% (1785/2478)
+Updating files:  73% (1809/2478)
+Updating files:  74% (1834/2478)
+Updating files:  75% (1859/2478)
+Updating files:  76% (1884/2478)
+Updating files:  77% (1909/2478)
+Updating files:  78% (1933/2478)
+Updating files:  79% (1958/2478)
+Updating files:  80% (1983/2478)
+Updating files:  81% (2008/2478)
+Updating files:  82% (2032/2478)
+Updating files:  83% (2057/2478)
+Updating files:  84% (2082/2478)
+Updating files:  84% (2092/2478)
+Updating files:  85% (2107/2478)
+Updating files:  86% (2132/2478)
+Updating files:  87% (2156/2478)
+Updating files:  88% (2181/2478)
+Updating files:  89% (2206/2478)
+Updating files:  90% (2231/2478)
+Updating files:  91% (2255/2478)
+Updating files:  92% (2280/2478)
+Updating files:  93% (2305/2478)
+Updating files:  94% (2330/2478)
+Updating files:  95% (2355/2478)
+Updating files:  96% (2379/2478)
+Updating files:  97% (2404/2478)
+Updating files:  98% (2429/2478)
+Updating files:  99% (2454/2478)
+Updating files: 100% (2478/2478)
+Updating files: 100% (2478/2478), done.
+cloning repository(xmake-repo): https://gitlab.com/tboox/xmake-repo.git to C:\Users\runneradmin\AppData\Local\.xmake\repositories\xmake-repo ..
+Cloning into 'C:\Users\runneradmin\AppData\Local\.xmake\repositories\xmake-repo'...
+Updating files:  17% (509/2968)
+Updating files:  18% (535/2968)
+Updating files:  19% (564/2968)
+Updating files:  20% (594/2968)
+Updating files:  21% (624/2968)
+Updating files:  22% (653/2968)
+Updating files:  23% (683/2968)
+Updating files:  24% (713/2968)
+Updating files:  25% (742/2968)
+Updating files:  26% (772/2968)
+Updating files:  27% (802/2968)
+Updating files:  28% (832/2968)
+Updating files:  29% (861/2968)
+Updating files:  30% (891/2968)
+Updating files:  31% (921/2968)
+Updating files:  32% (950/2968)
+Updating files:  33% (980/2968)
+Updating files:  34% (1010/2968)
+Updating files:  35% (1039/2968)
+Updating files:  36% (1069/2968)
+Updating files:  37% (1099/2968)
+Updating files:  38% (1128/2968)
+Updating files:  39% (1158/2968)
+Updating files:  40% (1188/2968)
+Updating files:  41% (1217/2968)
+Updating files:  42% (1247/2968)
+Updating files:  43% (1277/2968)
+Updating files:  44% (1306/2968)
+Updating files:  44% (1315/2968)
+Updating files:  45% (1336/2968)
+Updating files:  46% (1366/2968)
+Updating files:  47% (1395/2968)
+Updating files:  48% (1425/2968)
+Updating files:  49% (1455/2968)
+Updating files:  50% (1484/2968)
+Updating files:  51% (1514/2968)
+Updating files:  52% (1544/2968)
+Updating files:  53% (1574/2968)
+Updating files:  54% (1603/2968)
+Updating files:  55% (1633/2968)
+Updating files:  56% (1663/2968)
+Updating files:  57% (1692/2968)
+Updating files:  58% (1722/2968)
+Updating files:  59% (1752/2968)
+Updating files:  60% (1781/2968)
+Updating files:  61% (1811/2968)
+Updating files:  62% (1841/2968)
+Updating files:  62% (1853/2968)
+Updating files:  63% (1870/2968)
+Updating files:  64% (1900/2968)
+Updating files:  65% (1930/2968)
+Updating files:  66% (1959/2968)
+Updating files:  67% (1989/2968)
+Updating files:  68% (2019/2968)
+Updating files:  69% (2048/2968)
+Updating files:  70% (2078/2968)
+Updating files:  71% (2108/2968)
+Updating files:  72% (2137/2968)
+Updating files:  72% (2158/2968)
+Updating files:  73% (2167/2968)
+Updating files:  74% (2197/2968)
+Updating files:  75% (2226/2968)
+Updating files:  76% (2256/2968)
+Updating files:  77% (2286/2968)
+Updating files:  78% (2316/2968)
+Updating files:  79% (2345/2968)
+Updating files:  80% (2375/2968)
+Updating files:  81% (2405/2968)
+Updating files:  82% (2434/2968)
+Updating files:  82% (2446/2968)
+Updating files:  83% (2464/2968)
+Updating files:  84% (2494/2968)
+Updating files:  85% (2523/2968)
+Updating files:  86% (2553/2968)
+Updating files:  87% (2583/2968)
+Updating files:  88% (2612/2968)
+Updating files:  89% (2642/2968)
+Updating files:  90% (2672/2968)
+Updating files:  91% (2701/2968)
+Updating files:  91% (2702/2968)
+Updating files:  92% (2731/2968)
+Updating files:  93% (2761/2968)
+Updating files:  94% (2790/2968)
+Updating files:  95% (2820/2968)
+Updating files:  96% (2850/2968)
+Updating files:  97% (2879/2968)
+Updating files:  98% (2909/2968)
+Updating files:  99% (2939/2968)
+Updating files: 100% (2968/2968)
+Updating files: 100% (2968/2968), done.
+[0m[32mok[0m
+C:\Program Files\Git\bin\git.exe rev-parse HEAD
+[0mchecking for ninja ... [31;1mno[0m
+[0mchecking for ninja ... [31;1mno[0m
+[0mchecking for ninja ... [32;1mC:\ProgramData\Chocolatey\bin\ninja.exe[0m
+[0mchecking for xmake::imgui ... [32;1mimgui v1.90[0m
+[0mchecking for cmake ... [31;1mno[0m
+[0mchecking for cmake ... [31;1mno[0m
+[0mchecking for cmake ... [32;1mC:\Program Files\CMake\bin\cmake[0m
+[0mchecking for xmake::spdlog ... [32;1mspdlog v1.16.0[0m
+[0mchecking for xmake::miniz ... [32;1mminiz 3.0.2[0m
+[0mchecking for cl.exe ... [32;1mC:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\MSVC\14.44.35207\bin\HostX64\x64\cl.exe[0m
+[0m[2mchecking for the c++ compiler (cxx) ... [32;1mcl.exe[0m
+[0mchecking for link.exe ... [32;1mC:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\MSVC\14.44.35207\bin\HostX64\x64\link.exe[0m
+[0m[2mchecking for the linker (ld) ... [32;1mlink.exe[0m
+[0mchecking for cl.exe ... [32;1mC:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\MSVC\14.44.35207\bin\HostX64\x64\cl.exe[0m
+[0m[2mchecking for the c compiler (cc) ... [32;1mcl.exe[0m
+[0m[2mgenerating D:\a\mangareader\mangareader\res\commonlibf4-plugin.cpp.in to build\.gens\MangaReader\windows\x64\releasedbg\commonlibf4-plugin.cpp ..[0m
+[0mgenerating D:\a\mangareader\mangareader\res\commonlibf4-plugin.cpp.in ... [32;1mok[0m
+[0m[2mgenerating D:\a\mangareader\mangareader\lib\commonlibf4\lib\commonlib-shared\res\commonlib-plugin.rc.in to build\.gens\MangaReader\windows\x64\releasedbg\commonlib-plugin.rc ..[0m
+[0mgenerating D:\a\mangareader\mangareader\lib\commonlibf4\lib\commonlib-shared\res\commonlib-plugin.rc.in ... [32;1mok[0m
+configure
+{
+    dotnet_sdkver = 11.0.101
+    mode = releasedbg
+    commonlib_ini = false
+    commonlib_random = false
+    dotnet = C:\Program Files\dotnet\sdk\11.0.101
+    ccache = true
+    commonlib_toml = false
+    arch = x64
+    host = windows
+    commonlib_json = false
+    commonlib_xbyak = false
+    ndk_stdcxx = true
+    plat = windows
+    builddir = build
+    vs = 2022
+    kind = static
+}
