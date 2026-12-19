@@ -1,0 +1,75 @@
+Manga Reader - third-party notices
+==================================
+
+Manga Reader includes or links the following third-party software. Each is used under
+its own licence, reproduced or referenced below.
+
+1. CommonLibF4 (Dear-Modding-FO4/commonlibf4) and commonlib-shared
+   https://github.com/Dear-Modding-FO4/commonlibf4
+   GPL-3.0 WITH the Modding Exception and the GPL-3.0 Linking Exception
+   (full text: LICENSE.txt and EXCEPTIONS.txt). CommonLibF4 descends from the work of
+   Ryan-rsm-McKenzie, originally released under the MIT licence (text below).
+
+2. Dear ImGui - Copyright (c) 2014-2024 Omar Cornut - MIT licence
+   https://github.com/ocornut/imgui
+3. miniz - Copyright 2013-2014 RAD Game Tools and Valve Software, Copyright 2010-2014 Rich Geldreich
+   and Tenacious Software LLC - MIT licence
+   https://github.com/richgel999/miniz
+4. spdlog - Copyright (c) 2016 Gabi Melman - MIT licence
+   https://github.com/gabime/spdlog
+5. Barlow Condensed font - The Barlow Project Authors (Jeremy Tribby) - SIL Open Font License 1.1
+   Licence text ships next to the fonts in Data/F4SE/Plugins/MangaReader/Fonts.
+6. F4SE Menu Framework API header (optional at run time: the settings page is only added when it is installed)
+
+The keyboard/mouse hooks and the Present hook come from Holosong (same author, GPL-3.0).
+
+
+------------------------------------------------------------------------------
+MIT licence (applies to items 1 [legacy portions], 2, 3, 4 with each
+project's own copyright line above)
+------------------------------------------------------------------------------
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+------------------------------------------------------------------------------
+CommonLib legacy MIT licence (original file, as shipped with CommonLibSSE)
+------------------------------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2018 Ryan-rsm-McKenzie
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

@@ -1,0 +1,7 @@
+High School DXD
+Manga Collector has volumes 1 to 11.
+
+Put your CBZ files (or a folder of pictures per volume) in this folder.
+Any file name works, as long as it has the volume in it: "v01", "Vol. 1", "Vol 1" or "Volume 1".
+    High School DXD v01.cbz
+    Vol 02.cbz
